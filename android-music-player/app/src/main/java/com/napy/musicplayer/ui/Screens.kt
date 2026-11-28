@@ -80,7 +80,7 @@ fun EqBars(animate: Boolean, modifier: Modifier = Modifier) {
 @Composable
 fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    var showPlayer by remember { mutableStateOf(false) }
+    var showPlayer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { vm.openPlayer.collect { showPlayer = true } }
     BackHandler(showPlayer) { showPlayer = false }
@@ -462,88 +462,114 @@ fun BigIcon(icon: ImageVector, desc: String, box: androidx.compose.ui.unit.Dp, i
 
 // ------------------------------------------------------------------ now playing
 @Composable
+private fun SkipChip(icon: ImageVector, label: String, s: Float, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(16.dp)).background(Surface2).border(1.dp, Border, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick).padding(horizontal = (10 * s).dp, vertical = (6 * s).dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, label.replace("\n", " "), tint = Cyan, modifier = Modifier.size((28 * s).dp))
+        Text(label, color = Color.White, fontSize = (11 * s).sp, lineHeight = (13 * s).sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val pos = drag ?: ui.positionMs.toFloat()
     val dur = ui.durationMs.coerceAtLeast(1).toFloat()
-    // alone che pulsa dietro la locandina mentre suona
-    val glow by rememberInfiniteTransition(label = "g").animateFloat(0.35f, 0.8f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "glow")
 
-    Column(
-        Modifier.fillMaxSize().background(BgBrush).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BigIcon(Icons.Rounded.KeyboardArrowDown, "Chiudi", 52.dp, 36.dp, onClick = close)
-            Spacer(Modifier.weight(1f))
-            if (ui.format.isNotBlank()) {
-                Text(ui.format, Modifier.clip(CircleShape).background(Surface2).padding(horizontal = 14.dp, vertical = 6.dp), color = Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    BoxWithConstraints(Modifier.fillMaxSize().background(BgBrush).statusBarsPadding().navigationBarsPadding()) {
+        val land = maxWidth > maxHeight * 1.15f
+        val s = ((if (land) maxHeight else maxWidth).value / 400f).coerceIn(0.55f, 1.25f)
+        val pad = (16 * s).dp
+
+        // ---- blocchi riutilizzabili
+        val header: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BigIcon(Icons.Rounded.KeyboardArrowDown, "Chiudi", (44 * s).dp, (32 * s).dp, onClick = close)
+                Spacer(Modifier.weight(1f))
+                if (ui.format.isNotBlank()) {
+                    Text(ui.format, Modifier.clip(CircleShape).background(Surface2).padding(horizontal = 12.dp, vertical = 4.dp), color = Cyan, fontWeight = FontWeight.Bold, fontSize = (12 * s).sp)
+                }
             }
         }
-
-        // locandina PICCOLA affiancata ad album e formato
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(Modifier.size(108.dp).alpha(if (ui.playing) glow else 0.25f).background(Brush.radialGradient(listOf(Pink, Color.Transparent)), CircleShape))
-                Cover(ui.art(), 88.dp, 16.dp, Modifier.shadow(12.dp, RoundedCornerShape(16.dp), spotColor = Violet))
+        val info: @Composable () -> Unit = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (ui.trackTotal > 0) Text(
+                    "${ui.trackNo}/${ui.trackTotal}", color = Cyan, fontSize = (18 * s).sp, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(end = 10.dp).clip(RoundedCornerShape(10.dp)).background(Surface2).padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+                Text(ui.title, Modifier.weight(1f), fontSize = (28 * s).sp, lineHeight = (33 * s).sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(16.dp))
-            if (ui.album.isNotBlank()) Text(ui.album, color = TextDim, fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (ui.artist.isNotBlank()) Text(ui.artist, fontSize = (21 * s).sp, lineHeight = (26 * s).sp, fontWeight = FontWeight.Bold, color = Pink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (ui.album.isNotBlank()) Text(ui.album, color = TextDim, fontSize = (15 * s).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-
-        // TITOLO e AUTORE grandi
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (ui.trackTotal > 0) Text(
-                "${ui.trackNo}/${ui.trackTotal}", color = Cyan, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(end = 12.dp).clip(RoundedCornerShape(12.dp)).background(Surface2).padding(horizontal = 10.dp, vertical = 4.dp)
+        val seek: @Composable () -> Unit = {
+            Slider(
+                value = pos.coerceIn(0f, dur), onValueChange = { drag = it },
+                onValueChangeFinished = { drag?.let { vm.seekTo(it.toLong()) }; drag = null },
+                valueRange = 0f..dur, modifier = Modifier.height((28 * s).dp),
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Pink, inactiveTrackColor = Border)
             )
-            Text(ui.title, Modifier.weight(1f), fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(fmt(pos.toLong()), color = Color.White, fontSize = (13 * s).sp); Text(fmt(ui.durationMs), color = Color.White, fontSize = (13 * s).sp)
+            }
         }
-        if (ui.artist.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(ui.artist, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = Pink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-
-        // analizzatore di spettro in tempo reale
-        SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp))
-
-        // barra di avanzamento
-        Slider(
-            value = pos.coerceIn(0f, dur), onValueChange = { drag = it },
-            onValueChangeFinished = { drag?.let { vm.seekTo(it.toLong()) }; drag = null },
-            valueRange = 0f..dur,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Pink, inactiveTrackColor = Border)
-        )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmt(pos.toLong()), color = Color.White, fontSize = 16.sp); Text(fmt(ui.durationMs), color = Color.White, fontSize = 16.sp)
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // pulsanti GRANDI
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            BigIcon(Icons.Rounded.SkipPrevious, "Precedente", 88.dp, 64.dp) { vm.prev() }
+        val playBtn: @Composable () -> Unit = {
             Box(
-                Modifier.size(128.dp).shadow(24.dp, CircleShape, ambientColor = Pink, spotColor = Violet)
+                Modifier.size((84 * s).dp).shadow(16.dp, CircleShape, ambientColor = Pink, spotColor = Violet)
                     .clip(CircleShape).background(AccentBrush).clickable { vm.toggle() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size(84.dp))
+                Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size((56 * s).dp))
             }
-            BigIcon(Icons.Rounded.SkipNext, "Successivo", 88.dp, 64.dp) { vm.next() }
         }
+        val repeatIcon = if (ui.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+        val shuffleBtn: @Composable () -> Unit = { BigIcon(Icons.Rounded.Shuffle, "Casuale", (44 * s).dp, (26 * s).dp, if (ui.shuffle) Cyan else TextDim) { vm.toggleShuffle() } }
+        val repeatBtn: @Composable () -> Unit = { BigIcon(repeatIcon, "Ripeti", (44 * s).dp, (26 * s).dp, if (ui.repeat == Player.REPEAT_MODE_OFF) TextDim else Cyan) { vm.cycleRepeat() } }
+        val prevBtn: @Composable () -> Unit = { BigIcon(Icons.Rounded.SkipPrevious, "Precedente", (60 * s).dp, (44 * s).dp) { vm.prev() } }
+        val nextBtn: @Composable () -> Unit = { BigIcon(Icons.Rounded.SkipNext, "Successivo", (60 * s).dp, (44 * s).dp) { vm.next() } }
+        val prevFolderBtn: @Composable () -> Unit = { SkipChip(Icons.Rounded.FastRewind, "Cartella\nprec.", s) { vm.prevFolder() } }
+        val nextFolderBtn: @Composable () -> Unit = { SkipChip(Icons.Rounded.FastForward, "Cartella\nsucc.", s) { vm.nextFolder() } }
 
-        Spacer(Modifier.height(20.dp))
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            BigIcon(Icons.Rounded.Shuffle, "Casuale", 64.dp, 38.dp, if (ui.shuffle) Cyan else TextDim) { vm.toggleShuffle() }
-            FolderSkip(Icons.Rounded.FastRewind, "Cartella\nprecedente") { vm.prevFolder() }
-            FolderSkip(Icons.Rounded.FastForward, "Cartella\nsuccessiva") { vm.nextFolder() }
-            BigIcon(
-                if (ui.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                "Ripeti", 64.dp, 38.dp, if (ui.repeat == Player.REPEAT_MODE_OFF) TextDim else Cyan
-            ) { vm.cycleRepeat() }
+        if (land) {
+            // ORIZZONTALE: copertina a sinistra, controlli a destra
+            val cover = minOf(maxHeight - pad * 2, maxWidth * 0.42f)
+            Row(Modifier.fillMaxSize().padding(pad), horizontalArrangement = Arrangement.spacedBy(pad)) {
+                Box(Modifier.fillMaxHeight().width(cover), contentAlignment = Alignment.Center) {
+                    Cover(ui.art(), cover, 20.dp, Modifier.shadow(16.dp, RoundedCornerShape(20.dp), spotColor = Violet))
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    header()
+                    info()
+                    SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = (6 * s).dp))
+                    seek()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        shuffleBtn(); prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn(); repeatBtn()
+                    }
+                }
+            }
+        } else {
+            // VERTICALE
+            val cover = minOf(maxWidth - pad * 2, maxHeight * 0.38f)
+            Column(Modifier.fillMaxSize().padding(horizontal = pad), horizontalAlignment = Alignment.CenterHorizontally) {
+                header()
+                Spacer(Modifier.height((4 * s).dp))
+                Cover(ui.art(), cover, 22.dp, Modifier.shadow(16.dp, RoundedCornerShape(22.dp), spotColor = Violet))
+                Spacer(Modifier.height((10 * s).dp))
+                Column(Modifier.fillMaxWidth()) { info() }
+                SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = (6 * s).dp))
+                seek()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    prevBtn(); playBtn(); nextBtn()
+                }
+                Spacer(Modifier.height((6 * s).dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    shuffleBtn(); prevFolderBtn(); nextFolderBtn(); repeatBtn()
+                }
+                Spacer(Modifier.height((8 * s).dp))
+            }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
