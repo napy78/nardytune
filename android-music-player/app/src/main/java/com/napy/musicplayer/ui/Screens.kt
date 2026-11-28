@@ -487,18 +487,18 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
                 Cover(ui.art(), 88.dp, 16.dp, Modifier.shadow(12.dp, RoundedCornerShape(16.dp), spotColor = Violet))
             }
             Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                if (ui.trackTotal > 0) Text(
-                    "Traccia ${ui.trackNo} / ${ui.trackTotal}", color = Cyan, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Surface2).padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-                if (ui.album.isNotBlank()) Text(ui.album, color = TextDim, fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            }
+            if (ui.album.isNotBlank()) Text(ui.album, color = TextDim, fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
 
         // TITOLO e AUTORE grandi
         Spacer(Modifier.height(16.dp))
-        Text(ui.title, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (ui.trackTotal > 0) Text(
+                "${ui.trackNo}/${ui.trackTotal}", color = Cyan, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(end = 12.dp).clip(RoundedCornerShape(12.dp)).background(Surface2).padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+            Text(ui.title, Modifier.weight(1f), fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
         if (ui.artist.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(ui.artist, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = Pink, maxLines = 2, overflow = TextOverflow.Ellipsis)
