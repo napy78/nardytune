@@ -29,7 +29,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
-    packaging { jniLibs.useLegacyPackaging = true }
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        resources.excludes += setOf("META-INF/versions/**", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module")
+    }
 }
 
 dependencies {
@@ -56,4 +59,9 @@ dependencies {
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1")
 
     implementation("io.coil-kt:coil-compose:2.6.0")
+
+    // client SMB/Samba (SMB1-3) per la sincronizzazione da cartella di rete
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10") { exclude(group = "org.bouncycastle") }
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.slf4j:slf4j-nop:1.7.36")
 }

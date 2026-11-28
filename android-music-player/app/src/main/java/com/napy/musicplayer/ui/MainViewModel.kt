@@ -125,6 +125,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val searchResults = query.debounce(150).flatMapLatest { dao.search(it.trim()) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList<Track>())
 
+    init {
+        // a fine sincronizzazione di rete aggiorna la libreria
+        viewModelScope.launch {
+            com.napy.musicplayer.sync.SyncBus.state.map { it.running }.distinctUntilChanged()
+                .drop(1).filter { !it }.collect { rescan() }
+        }
+    }
+
     private val _scan = MutableStateFlow(ScanUi())
     val scan = _scan.asStateFlow()
 

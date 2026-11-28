@@ -113,6 +113,9 @@ fun Header(vm: MainViewModel) {
     val scan by vm.scan.collectAsStateWithLifecycle()
     val included by vm.included.collectAsStateWithLifecycle()
     var showPicker by remember { mutableStateOf(false) }
+    var showSync by remember { mutableStateOf(false) }
+    val sync by com.napy.musicplayer.sync.SyncBus.state.collectAsStateWithLifecycle()
+    if (showSync) SyncDialog { showSync = false }
     if (showPicker) ScanFoldersDialog(vm, included.toSet()) { showPicker = false }
     val spin = rememberInfiniteTransition(label = "spin")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "a")
@@ -131,6 +134,10 @@ fun Header(vm: MainViewModel) {
             BadgedBox(badge = { if (included.isNotEmpty()) Badge { Text("${included.size}") } }) {
                 Icon(Icons.Rounded.CreateNewFolder, "Cartelle da scansionare", tint = Color.White)
             }
+        }
+        Spacer(Modifier.width(8.dp))
+        IconButton(onClick = { showSync = true }, modifier = Modifier.size(52.dp).clip(CircleShape).background(Surface1)) {
+            Icon(Icons.Rounded.CloudDownload, "Cartella di rete", tint = if (sync.running) Pink else Color.White)
         }
         Spacer(Modifier.width(8.dp))
         IconButton(onClick = vm::rescan, modifier = Modifier.size(52.dp).clip(CircleShape).background(Surface1)) {
