@@ -48,7 +48,7 @@ class SmbSync(private val ctx: Context) {
             setProperty("jcifs.smb.client.dfs.disabled", "true")
         }
         val base = BaseContext(PropertyConfiguration(p))
-        return if (cfg.user.isBlank()) base.withGuestCredentials()
+        return if (cfg.user.isBlank()) base.withCredentials(NtlmPasswordAuthenticator(null, "GUEST", ""))
         else base.withCredentials(
             NtlmPasswordAuthenticator(cfg.domain.trim().ifBlank { null }, cfg.user.trim(), cfg.password)
         )
