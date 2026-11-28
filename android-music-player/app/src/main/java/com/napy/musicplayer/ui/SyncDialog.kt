@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -351,12 +353,12 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                     }
                 } else {
                     Box(Modifier.weight(1f)) {
-                        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                             if (error.isNotEmpty()) item { Text("Errore: $error", color = Pink, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
                             if (!loading && error.isEmpty() && entries.isEmpty()) item {
                                 Text(if (share == null) "Nessuna condivisione visibile." else "Nessuna sottocartella: puoi aggiungere questa cartella.", color = TextDim, modifier = Modifier.padding(8.dp))
                             }
-                            androidx.compose.foundation.lazy.items(entries) { name ->
+                            items(entries) { name ->
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Surface1)
                                         .clickable {
