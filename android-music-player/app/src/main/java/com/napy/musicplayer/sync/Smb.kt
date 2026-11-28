@@ -1,0 +1,154 @@
+package com.napy.musicplayer.sync
+
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
+import jcifs.CIFSContext
+import jcifs.config.PropertyConfiguration
+import jcifs.context.BaseContext
+import jcifs.smb.NtlmPasswordAuthenticator
+import jcifs.smb.SmbFile
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.io.IOException
+import java.io.InputStream
+import java.security.Security
+import java.util.Properties
+
+/** Accesso SMB condiviso: contesti in cache, navigazione cartelle, URI di riproduzione. Solo operazioni di LETTURA. */
+object Smb {
+    val audioExt = mapOf(
+        "mp3" to "audio/mpeg", "flac" to "audio/flac", "ogg" to "audio/ogg", "oga" to "audio/ogg",
+        "opus" to "audio/ogg", "m4a" to "audio/mp4", "aac" to "audio/aac", "wav" to "audio/x-wav",
+        "wma" to "audio/x-ms-wma", "ape" to "audio/x-ape", "aif" to "audio/x-aiff", "aiff" to "audio/x-aiff",
+        "mka" to "audio/x-matroska", "wv" to "audio/x-wavpack", "mp2" to "audio/mpeg", "m4b" to "audio/mp4",
+        "mpc" to "audio/x-musepack", "tta" to "audio/x-tta", "dsf" to "audio/x-dsf", "alac" to "audio/mp4"
+    )
+
+    private val cache = HashMap<String, CIFSContext>()
+
+    @Synchronized
+    fun context(s: Server): CIFSContext = cache.getOrPut("${s.host}|${s.user}|${s.password}|${s.domain}") {
+        // Android ha un provider "BC" ridotto senza MD4 (serve a NTLM): lo sostituiamo con quello completo
+        runCatching {
+            Security.removeProvider("BC")
+            Security.insertProviderAt(BouncyCastleProvider(), 1)
+        }
+        val p = Properties().apply {
+            setProperty("jcifs.smb.client.connTimeout", "15000")
+            setProperty("jcifs.smb.client.responseTimeout", "30000")
+            setProperty("jcifs.smb.client.soTimeout", "30000")
+            setProperty("jcifs.smb.client.ipcSigningEnforced", "false")
+            setProperty("jcifs.smb.client.dfs.disabled", "true")
+        }
+        val base = BaseContext(PropertyConfiguration(p))
+        if (s.user.isBlank()) base.withCredentials(NtlmPasswordAuthenticator(null, "GUEST", ""))
+        else base.withCredentials(NtlmPasswordAuthenticator(s.domain.trim().ifBlank { null }, s.user.trim(), s.password))
+    }
+
+    fun url(host: String, share: String?, path: String): String {
+        val p = path.trim().trim('/', '\\').replace('\\', '/')
+        return "smb://${host.trim()}/" + if (share.isNullOrBlank()) "" else share.trim().trim('/', '\\') + "/" + if (p.isEmpty()) "" else "$p/"
+    }
+
+    fun root(src: RemoteSource) = SmbFile(url(src.host, src.share, src.path), context(src.server))
+
+    fun hidden(name: String) = name.startsWith(".") || name.startsWith("@") || name.startsWith("#") || name.startsWith("$")
+
+    /** Sottocartelle (o condivisioni se share == null) da mostrare nel navigatore. */
+    fun listDirs(s: Server, share: String?, path: String): List<String> {
+        val r = SmbFile(url(s.host, share, path), context(s))
+        return (r.listFiles() ?: emptyArray()).filter {
+            val n = it.name.trimEnd('/')
+            if (share == null) !n.endsWith("$") else it.isDirectory && !hidden(n)
+        }.map { it.name.trimEnd('/') }.sortedBy { it.lowercase() }
+    }
+
+    /** URI di riproduzione smb://host/share/percorso con i segmenti codificati. */
+    fun playUri(host: String, share: String, segments: List<String>): String {
+        val b = Uri.Builder().scheme("smb").authority(host).appendPath(share)
+        segments.forEach { b.appendPath(it) }
+        return b.build().toString()
+    }
+}
+
+/** DataSource ExoPlayer per smb://: lettura in streaming con salto (seek) tramite skip del flusso. */
+@UnstableApi
+class SmbDataSource(private val ctx: Context) : BaseDataSource(true) {
+    private var input: InputStream? = null
+    private var uri: Uri? = null
+    private var remaining = 0L
+    private var opened = false
+
+    override fun open(dataSpec: DataSpec): Long {
+        val u = dataSpec.uri
+        uri = u
+        transferInitializing(dataSpec)
+        try {
+            val host = u.host ?: throw IOException("host mancante")
+            val path = u.path ?: throw IOException("percorso mancante")
+            val share = path.trim('/').substringBefore('/')
+            val src = SyncPrefs.sources(ctx).firstOrNull { it.host.equals(host, true) && it.share.equals(share, true) }
+                ?: throw IOException("cartella di rete non configurata: $host/$share")
+            val f = SmbFile("smb://$host$path", Smb.context(src.server))
+            val len = f.length()
+            val ins = f.inputStream
+            var left = dataSpec.position
+            while (left > 0) {
+                val n = ins.skip(left)
+                if (n <= 0) break
+                left -= n
+            }
+            input = ins
+            remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else len - dataSpec.position
+        } catch (e: IOException) {
+            throw DataSourceException(e, androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        }
+        opened = true
+        transferStarted(dataSpec)
+        return remaining
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining == 0L) return C.RESULT_END_OF_INPUT
+        val n = input!!.read(buffer, offset, minOf(remaining, length.toLong()).toInt())
+        if (n < 0) return C.RESULT_END_OF_INPUT
+        remaining -= n
+        bytesTransferred(n)
+        return n
+    }
+
+    override fun getUri(): Uri? = uri
+
+    override fun close() {
+        try { input?.close() } catch (_: IOException) {}
+        input = null
+        uri = null
+        if (opened) { opened = false; transferEnded() }
+    }
+}
+
+/** Instrada smb:// verso SmbDataSource e tutto il resto verso il DataSource standard. */
+@UnstableApi
+class SchemeDataSource(ctx: Context) : DataSource {
+    private val smb = SmbDataSource(ctx)
+    private val std = DefaultDataSource.Factory(ctx).createDataSource()
+    private var cur: DataSource? = null
+
+    override fun addTransferListener(l: TransferListener) { smb.addTransferListener(l); std.addTransferListener(l) }
+    override fun open(dataSpec: DataSpec): Long {
+        cur = if (dataSpec.uri.scheme == "smb") smb else std
+        return cur!!.open(dataSpec)
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int) = cur!!.read(buffer, offset, length)
+    override fun getUri(): Uri? = cur?.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = cur?.responseHeaders ?: emptyMap()
+    override fun close() { try { cur?.close() } finally { cur = null } }
+}

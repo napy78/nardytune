@@ -2,36 +2,64 @@ package com.napy.musicplayer.sync
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** Parametri della cartella di rete (SMB/CIFS) e della destinazione locale. */
-data class SyncConfig(
-    val host: String = "",
-    val share: String = "",
-    val remotePath: String = "",
-    val user: String = "",
-    val password: String = "",
-    val domain: String = "",
-    /** Sottocartella di Musica in cui copiare (es. "NAS"). */
-    val localDir: String = "NAS"
+/** Prefisso dei percorsi virtuali degli archivi remoti nell'albero della libreria. */
+const val REMOTE_ROOT = "/☁ "
+
+/** Credenziali di un server SMB. */
+data class Server(val host: String = "", val user: String = "", val password: String = "", val domain: String = "")
+
+/**
+ * Una cartella di rete aggiunta dall'utente.
+ * sync = false: ARCHIVIO REMOTO (i brani restano sul server e vengono riprodotti in streaming)
+ * sync = true : i brani vengono COPIATI sul telefono in Musica/<cartella locale>/<nome>.
+ */
+data class RemoteSource(
+    val id: String,
+    val label: String,
+    val host: String,
+    val share: String,
+    val path: String,
+    val user: String,
+    val password: String,
+    val domain: String,
+    val sync: Boolean
 ) {
-    val valid get() = host.isNotBlank() && share.isNotBlank()
+    val server get() = Server(host, user, password, domain)
+    val prefix get() = "$REMOTE_ROOT$label"
+    val display get() = "$host/$share" + if (path.isBlank()) "" else "/$path"
 }
 
 object SyncPrefs {
     private fun p(c: Context) = c.getSharedPreferences("sync", Context.MODE_PRIVATE)
-    fun load(c: Context) = p(c).let {
-        SyncConfig(
-            it.getString("host", "") ?: "", it.getString("share", "") ?: "", it.getString("path", "") ?: "",
-            it.getString("user", "") ?: "", it.getString("pass", "") ?: "", it.getString("domain", "") ?: "",
-            it.getString("local", "NAS") ?: "NAS"
-        )
+
+    fun sources(c: Context): List<RemoteSource> = runCatching {
+        val a = JSONArray(p(c).getString("sources", "[]"))
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            RemoteSource(
+                o.getString("id"), o.getString("label"), o.getString("host"), o.getString("share"),
+                o.optString("path"), o.optString("user"), o.optString("pass"), o.optString("domain"), o.optBoolean("sync")
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveSources(c: Context, l: List<RemoteSource>) {
+        val a = JSONArray()
+        l.forEach {
+            a.put(
+                JSONObject().put("id", it.id).put("label", it.label).put("host", it.host).put("share", it.share)
+                    .put("path", it.path).put("user", it.user).put("pass", it.password)
+                    .put("domain", it.domain).put("sync", it.sync)
+            )
+        }
+        p(c).edit().putString("sources", a.toString()).apply()
     }
 
-    fun save(c: Context, s: SyncConfig) {
-        p(c).edit().putString("host", s.host.trim()).putString("share", s.share.trim())
-            .putString("path", s.remotePath.trim()).putString("user", s.user.trim()).putString("pass", s.password)
-            .putString("domain", s.domain.trim()).putString("local", s.localDir.trim()).apply()
-    }
+    fun localDir(c: Context) = p(c).getString("local", "NAS") ?: "NAS"
+    fun saveLocalDir(c: Context, s: String) { p(c).edit().putString("local", s.trim()).apply() }
 }
 
 data class SyncUi(

@@ -76,24 +76,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun buildTree(folders: List<Folder>, open: Set<String>, tracks: List<Track>): List<TreeNode> {
         val kids = folders.groupBy { it.parent }.mapValues { (_, v) -> v.sortedBy { it.name.lowercase() } }
         val byFolder = tracks.groupBy { it.folder }
-        // salta i livelli "di passaggio" (es. /storage/emulated/0) con una sola sottocartella e nessun brano
-        var root = ""
-        while (true) {
-            val k = kids[root] ?: break
-            if (k.size == 1 && k[0].ownCount == 0) root = k[0].path else break
-        }
         val out = ArrayList<TreeNode>()
-        fun walk(parent: String, depth: Int) {
-            for (f in kids[parent].orEmpty()) {
-                val isOpen = f.path in open
-                out += FolderNode(f, depth, isOpen)
-                if (isOpen) {
-                    walk(f.path, depth + 1)
-                    for (t in byFolder[f.path].orEmpty()) out += TrackNode(t, depth + 1)
-                }
+        fun emit(f: Folder, depth: Int) {
+            val isOpen = f.path in open
+            out += FolderNode(f, depth, isOpen)
+            if (isOpen) {
+                for (k in kids[f.path].orEmpty()) emit(k, depth + 1)
+                for (t in byFolder[f.path].orEmpty()) out += TrackNode(t, depth + 1)
             }
         }
-        walk(root, 0)
+        val tops = kids[""].orEmpty()
+        // memoria del telefono: salta i livelli "di passaggio" (es. /storage/emulated/0) senza brani
+        for (t in tops.filter { !it.path.startsWith(com.napy.musicplayer.sync.REMOTE_ROOT) }) {
+            var cur = t
+            while (cur.ownCount == 0) {
+                val k = kids[cur.path]
+                if (k != null && k.size == 1) cur = k[0] else break
+            }
+            val sub = kids[cur.path].orEmpty()
+            if (sub.isEmpty()) emit(cur, 0) else sub.forEach { emit(it, 0) }
+        }
+        // archivi remoti (rete): sempre visibili come cartelle di primo livello
+        for (t in tops.filter { it.path.startsWith(com.napy.musicplayer.sync.REMOTE_ROOT) }) emit(t, 0)
         return out
     }
 

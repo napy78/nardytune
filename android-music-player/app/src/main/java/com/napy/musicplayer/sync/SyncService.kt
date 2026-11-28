@@ -28,7 +28,8 @@ class SyncService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { SyncBus.cancel = true; return START_NOT_STICKY }
         if (SyncBus.state.value.running) return START_NOT_STICKY
-        val cfg = SyncPrefs.load(this)
+        val sources = SyncPrefs.sources(this)
+        val localDir = SyncPrefs.localDir(this)
         ensureChannel()
         val n = notif("Avvio sincronizzazione...", 0, 0)
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -37,7 +38,7 @@ class SyncService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "narditune:sync").apply { acquire(6 * 3600_000L) }
         scope.launch {
             try {
-                SmbSync(applicationContext).run(cfg) { update() }
+                SmbSync(applicationContext).run(sources, localDir) { update() }
             } finally {
                 val s = SyncBus.state.value
                 val nm = getSystemService(NotificationManager::class.java)
@@ -53,7 +54,7 @@ class SyncService : Service() {
     private fun update() {
         val s = SyncBus.state.value
         val text = if (s.phase.startsWith("Ricerca")) s.message
-        else "${s.done}/${s.total} brani · ${s.copied} copiati"
+        else if (s.total == 0) s.message else "${s.done}/${s.total} brani · ${s.copied} copiati"
         getSystemService(NotificationManager::class.java).notify(ID, notif(text, s.done, s.total))
     }
 

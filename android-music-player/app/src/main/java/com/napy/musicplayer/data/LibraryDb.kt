@@ -71,8 +71,11 @@ interface LibraryDao {
     @Query("SELECT COUNT(*) FROM tracks")
     fun trackCount(): Flow<Int>
 
-    @Query("SELECT id, modified FROM tracks")
+    @Query("SELECT id, modified FROM tracks WHERE id > 0")
     suspend fun stamps(): List<Stamp>
+
+    @Query("SELECT id FROM tracks WHERE id < 0 AND substr(path, 1, :len) = :prefix")
+    suspend fun remoteIds(prefix: String, len: Int): List<Long>
 
     @Upsert suspend fun upsertTracks(t: List<Track>)
     @Query("DELETE FROM tracks WHERE id IN (:ids)") suspend fun deleteTracks(ids: List<Long>)

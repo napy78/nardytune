@@ -6,96 +6,113 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import jcifs.CIFSContext
-import jcifs.config.PropertyConfiguration
-import jcifs.context.BaseContext
-import jcifs.smb.NtlmPasswordAuthenticator
+import com.napy.musicplayer.MusicApp
+import com.napy.musicplayer.data.Scanner
+import com.napy.musicplayer.data.Track
 import jcifs.smb.SmbFile
-import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.Security
-import java.util.Properties
+import java.security.MessageDigest
 
 /**
- * Sincronizzazione UNIDIREZIONALE rete -> telefono.
- * Sul server vengono usate SOLO operazioni di lettura (elenco, dimensione, lettura): nessuna
- * scrittura, rinomina o cancellazione. I file gia' presenti in locale non vengono riscaricati.
+ * Lavoro in due fasi per ogni cartella di rete aggiunta:
+ *  - ARCHIVIO (sync = false): indicizza i brani nel database, restano sul server e si ascoltano in streaming;
+ *  - SINCRONIZZA (sync = true): copia in locale quelli che mancano.
+ * Sul server si usano SOLO operazioni di lettura (elenco, dimensione, lettura): niente scrittura,
+ * rinomina o cancellazione, mai.
  */
 class SmbSync(private val ctx: Context) {
-    private val audioExt = mapOf(
-        "mp3" to "audio/mpeg", "flac" to "audio/flac", "ogg" to "audio/ogg", "oga" to "audio/ogg",
-        "opus" to "audio/ogg", "m4a" to "audio/mp4", "aac" to "audio/aac", "wav" to "audio/x-wav",
-        "wma" to "audio/x-ms-wma", "ape" to "audio/x-ape", "aif" to "audio/x-aiff", "aiff" to "audio/x-aiff",
-        "mka" to "audio/x-matroska", "wv" to "audio/x-wavpack", "mp2" to "audio/mpeg", "m4b" to "audio/mp4",
-        "mpc" to "audio/x-musepack", "tta" to "audio/x-tta", "dsf" to "audio/x-dsf", "alac" to "audio/mp4"
-    )
+    private class Remote(val file: SmbFile, val dir: String, val name: String, val size: Long, val mime: String, val mod: Long)
 
-    private class Remote(val file: SmbFile, val dir: String, val name: String, val size: Long, val mime: String)
+    private val db get() = (ctx.applicationContext as MusicApp).db
 
-    private fun cifs(cfg: SyncConfig): CIFSContext {
-        // Android ha un provider "BC" ridotto senza MD4 (serve a NTLM): lo sostituiamo con quello completo
-        runCatching {
-            Security.removeProvider("BC")
-            Security.insertProviderAt(BouncyCastleProvider(), 1)
+    // ------------------------------------------------------------ elenco remoto
+    private fun walk(src: RemoteSource, onCount: (Int) -> Unit): List<Remote> {
+        val out = ArrayList<Remote>()
+        val stack = ArrayDeque<Pair<SmbFile, String>>()
+        stack.add(Smb.root(src) to "")
+        while (stack.isNotEmpty() && !SyncBus.cancel) {
+            val (d, rel) = stack.removeLast()
+            for (f in d.listFiles() ?: emptyArray()) {
+                val name = f.name.trimEnd('/')
+                if (Smb.hidden(name)) continue
+                if (f.isDirectory) stack.add(f to if (rel.isEmpty()) name else "$rel/$name")
+                else {
+                    val mime = Smb.audioExt[name.substringAfterLast('.', "").lowercase()] ?: continue
+                    out += Remote(f, rel, name, f.length(), mime, f.lastModified() / 1000)
+                }
+            }
+            onCount(out.size)
         }
-        val p = Properties().apply {
-            setProperty("jcifs.smb.client.connTimeout", "15000")
-            setProperty("jcifs.smb.client.responseTimeout", "30000")
-            setProperty("jcifs.smb.client.soTimeout", "30000")
-            setProperty("jcifs.smb.client.ipcSigningEnforced", "false")
-            setProperty("jcifs.smb.client.dfs.disabled", "true")
-        }
-        val base = BaseContext(PropertyConfiguration(p))
-        return if (cfg.user.isBlank()) base.withCredentials(NtlmPasswordAuthenticator(null, "GUEST", ""))
-        else base.withCredentials(
-            NtlmPasswordAuthenticator(cfg.domain.trim().ifBlank { null }, cfg.user.trim(), cfg.password)
+        return out
+    }
+
+    // ------------------------------------------------------------ archivio remoto
+    private fun trackId(uri: String): Long {
+        val h = MessageDigest.getInstance("SHA-1").digest(uri.toByteArray())
+        var v = 0L
+        for (i in 0..7) v = (v shl 8) or (h[i].toLong() and 0xff)
+        return -(v ushr 2) - 1          // sempre negativo: non collide con gli _ID di MediaStore
+    }
+
+    private fun toTrack(src: RemoteSource, r: Remote): Track {
+        val segs = (src.path.split('/', '\\').filter { it.isNotBlank() } + r.dir.split('/').filter { it.isNotBlank() } + r.name)
+        val uri = Smb.playUri(src.host, src.share, segs)
+        val vdir = if (r.dir.isEmpty()) src.prefix else src.prefix + "/" + r.dir
+        // tag non letti (sarebbe lento via rete): titolo dal nome file, album/artista dalle cartelle
+        val title = r.name.substringBeforeLast('.').replace(Regex("^\\d{1,3}\\s*[-._)]\\s*"), "").trim().ifEmpty { r.name }
+        val names = listOf(src.label) + r.dir.split('/').filter { it.isNotBlank() }
+        return Track(
+            id = trackId(uri), uri = uri, path = "$vdir/${r.name}", folder = vdir, fileName = r.name, title = title,
+            artist = if (names.size >= 2) names[names.size - 2] else "", album = names.last(), albumId = 0,
+            durationMs = 0, mime = r.mime, size = r.size, modified = r.mod
         )
     }
 
-    private fun root(cfg: SyncConfig, c: CIFSContext): SmbFile {
-        val path = cfg.remotePath.trim().trim('/', '\\').replace('\\', '/')
-        val url = "smb://${cfg.host.trim()}/${cfg.share.trim().trim('/', '\\')}/" + if (path.isEmpty()) "" else "$path/"
-        return SmbFile(url, c)
+    private suspend fun index(src: RemoteSource) {
+        val dao = db.dao()
+        val files = walk(src) { n -> upd { it.copy(message = "${src.label}: $n brani trovati...") } }
+        if (SyncBus.cancel) return
+        val tracks = files.map { toTrack(src, it) }
+        tracks.chunked(500).forEach { dao.upsertTracks(it) }
+        val keep = tracks.map { it.id }.toHashSet()
+        val stale = dao.remoteIds(src.prefix + "/", src.prefix.length + 1).filter { it !in keep }
+        stale.chunked(500).forEach { dao.deleteTracks(it) }
+        logLine("☁ ${src.label}: ${tracks.size} brani in archivio")
     }
 
-    /** Prova la connessione: restituisce una descrizione, oppure lancia l'errore. */
-    fun test(cfg: SyncConfig): String {
-        val c = cifs(cfg)
-        try {
-            val r = root(cfg, c)
-            val list = r.listFiles() ?: emptyArray()
-            val dirs = list.count { it.isDirectory }
-            return "Connesso: ${dirs} cartelle e ${list.size - dirs} file nella cartella indicata"
-        } finally {
-            runCatching { c.close() }
+    companion object {
+        /** Toglie dal database i brani remoti di una cartella (non tocca il server ne' le copie locali). */
+        suspend fun purge(ctx: Context, src: RemoteSource) {
+            val app = ctx.applicationContext as MusicApp
+            val dao = app.db.dao()
+            dao.remoteIds(src.prefix + "/", src.prefix.length + 1).chunked(500).forEach { dao.deleteTracks(it) }
+            Scanner(ctx.applicationContext, app.db).rebuildFolders()
         }
     }
 
     // ------------------------------------------------------------ destinazione locale
-    private fun relPath(cfg: SyncConfig, dir: String): String {
-        val base = cfg.localDir.trim().trim('/').ifEmpty { "NAS" }
-        return "Music/" + base + (if (dir.isEmpty()) "" else "/$dir") + "/"
+    private fun relPath(localDir: String, label: String, dir: String): String {
+        val base = localDir.trim().trim('/').ifEmpty { "NAS" }
+        return "Music/$base/$label" + (if (dir.isEmpty()) "" else "/$dir") + "/"
     }
 
-    private fun exists(cfg: SyncConfig, dir: String, name: String): Boolean {
-        val rel = relPath(cfg, dir)
-        return if (Build.VERSION.SDK_INT >= 29) {
+    private fun exists(rel: String, name: String): Boolean =
+        if (Build.VERSION.SDK_INT >= 29) {
             ctx.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID),
                 "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME}=?",
                 arrayOf(rel, name), null
             )?.use { it.moveToFirst() } ?: false
-        } else File(legacyDir(cfg, dir), name).exists()
-    }
+        } else File(legacyDir(rel), name).exists()
 
     @Suppress("DEPRECATION")
-    private fun legacyDir(cfg: SyncConfig, dir: String) =
-        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), relPath(cfg, dir).removePrefix("Music/"))
+    private fun legacyDir(rel: String) =
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), rel.removePrefix("Music/"))
 
     /** Copia lo stream nella destinazione; ritorna false se annullato. */
-    private fun store(cfg: SyncConfig, r: Remote, input: InputStream, onBytes: (Int) -> Unit): Boolean {
+    private fun store(rel: String, r: Remote, input: InputStream, onBytes: (Int) -> Unit): Boolean {
         val buf = ByteArray(256 * 1024)
         fun pump(out: OutputStream): Boolean {
             while (true) {
@@ -110,7 +127,7 @@ class SmbSync(private val ctx: Context) {
             val v = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, r.name)
                 put(MediaStore.MediaColumns.MIME_TYPE, r.mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath(cfg, r.dir))
+                put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = res.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v)
@@ -124,63 +141,68 @@ class SmbSync(private val ctx: Context) {
                 else runCatching { res.delete(uri, null, null) }   // scarta il file parziale (solo locale)
             }
         } else {
-            val dir = legacyDir(cfg, r.dir).also { it.mkdirs() }
+            val dir = legacyDir(rel).also { it.mkdirs() }
             val part = File(dir, r.name + ".part")
             val dest = File(dir, r.name)
             val ok = part.outputStream().use { pump(it) }
-            if (ok && part.renameTo(dest)) {
-                MediaScannerConnection.scanFile(ctx, arrayOf(dest.absolutePath), null, null)
-            } else part.delete()
+            if (ok && part.renameTo(dest)) MediaScannerConnection.scanFile(ctx, arrayOf(dest.absolutePath), null, null)
+            else part.delete()
             return ok
         }
     }
 
-    // ------------------------------------------------------------ sincronizzazione
+    // ------------------------------------------------------------ esecuzione
     private fun upd(f: (SyncUi) -> SyncUi) { SyncBus.state.value = f(SyncBus.state.value) }
     private fun logLine(s: String) = upd { it.copy(log = (it.log + s).takeLast(80)) }
 
-    fun run(cfg: SyncConfig, onTick: () -> Unit) {
+    suspend fun run(sources: List<RemoteSource>, localDir: String, onTick: () -> Unit) {
         SyncBus.cancel = false
         SyncBus.state.value = SyncUi(running = true, phase = "Ricerca file sul server...", message = "Connessione...")
-        val c = cifs(cfg)
+        var archived = 0
         try {
-            // 1) elenco ricorsivo dei file audio remoti (sola lettura)
-            val files = ArrayList<Remote>()
-            val stack = ArrayDeque<Pair<SmbFile, String>>()
-            stack.add(root(cfg, c) to "")
-            while (stack.isNotEmpty() && !SyncBus.cancel) {
-                val (d, rel) = stack.removeLast()
-                for (f in d.listFiles() ?: emptyArray()) {
-                    val name = f.name.trimEnd('/')
-                    if (name.startsWith(".") || name.startsWith("@") || name.startsWith("#") || name.startsWith("$")) continue
-                    if (f.isDirectory) stack.add(f to if (rel.isEmpty()) name else "$rel/$name")
-                    else {
-                        val mime = audioExt[name.substringAfterLast('.', "").lowercase()] ?: continue
-                        files += Remote(f, rel, name, f.length(), mime)
-                    }
+            // 1) archivi remoti: aggiorna l'indice. Le cartelle passate a "copia" non devono restare in archivio.
+            for (src in sources) {
+                if (SyncBus.cancel) break
+                try {
+                    if (src.sync) purge(ctx, src) else { index(src); archived++ }
+                } catch (e: Exception) {
+                    upd { it.copy(failed = it.failed + 1) }
+                    logLine("✗ ${src.label}: ${e.message ?: e.javaClass.simpleName}")
                 }
-                upd { it.copy(message = "${files.size} brani trovati...", total = files.size) }
                 onTick()
             }
-            files.sortWith(compareBy({ it.dir.lowercase() }, { it.name.lowercase() }))
-            val totalBytes = files.sumOf { it.size }
-            upd { it.copy(phase = "Copia in corso", total = files.size, totalBytes = totalBytes, message = "${files.size} brani sul server") }
+            Scanner(ctx.applicationContext, db).rebuildFolders()
+
+            // 2) cartelle da copiare in locale
+            val files = ArrayList<Pair<RemoteSource, Remote>>()
+            for (src in sources.filter { it.sync }) {
+                if (SyncBus.cancel) break
+                try {
+                    walk(src) { n -> upd { it.copy(message = "${src.label}: $n brani trovati...") } }
+                        .forEach { files += src to it }
+                } catch (e: Exception) {
+                    upd { it.copy(failed = it.failed + 1) }
+                    logLine("✗ ${src.label}: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+            files.sortWith(compareBy({ it.first.label.lowercase() }, { it.second.dir.lowercase() }, { it.second.name.lowercase() }))
+            upd { it.copy(phase = if (files.isEmpty()) "" else "Copia in corso", total = files.size, totalBytes = files.sumOf { p -> p.second.size }) }
             onTick()
 
-            // 2) copia solo di quello che manca in locale
             var lastTick = 0L
             var winStart = System.currentTimeMillis(); var winBytes = 0L
-            for (r in files) {
+            for ((src, r) in files) {
                 if (SyncBus.cancel) break
-                val label = if (r.dir.isEmpty()) r.name else "${r.dir}/${r.name}"
-                if (exists(cfg, r.dir, r.name)) {
+                val rel = relPath(localDir, src.label, r.dir)
+                val label = "${src.label}/" + if (r.dir.isEmpty()) r.name else "${r.dir}/${r.name}"
+                if (exists(rel, r.name)) {
                     upd { it.copy(skipped = it.skipped + 1, bytes = it.bytes + r.size, current = label) }
                     continue
                 }
                 upd { it.copy(current = label) }
                 try {
                     val done = r.file.inputStream.use { ins ->
-                        store(cfg, r, ins) { n ->
+                        store(rel, r, ins) { n ->
                             winBytes += n
                             val now = System.currentTimeMillis()
                             if (now - lastTick > 400) {
@@ -201,14 +223,15 @@ class SmbSync(private val ctx: Context) {
                 onTick()
             }
             val s = SyncBus.state.value
-            val msg = (if (SyncBus.cancel) "Interrotta: " else "Completata: ") +
-                "${s.copied} copiati, ${s.skipped} gia' presenti" + if (s.failed > 0) ", ${s.failed} errori" else ""
+            val parts = ArrayList<String>()
+            if (archived > 0) parts += "$archived archivi remoti aggiornati"
+            if (files.isNotEmpty()) parts += "${s.copied} copiati, ${s.skipped} già presenti"
+            if (s.failed > 0) parts += "${s.failed} errori"
+            val msg = (if (SyncBus.cancel) "Interrotta: " else "Completata: ") + parts.joinToString(", ").ifEmpty { "niente da fare" }
             upd { it.copy(running = false, message = msg, phase = "", current = "", speedBps = 0) }
         } catch (e: Exception) {
             upd { it.copy(running = false, phase = "", current = "", speedBps = 0, message = "Errore: ${e.message ?: e.javaClass.simpleName}") }
             logLine("Errore: ${e.message ?: e.javaClass.simpleName}")
-        } finally {
-            runCatching { c.close() }
         }
     }
 }

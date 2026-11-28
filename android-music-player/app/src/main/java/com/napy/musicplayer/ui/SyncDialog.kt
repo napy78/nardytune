@@ -1,6 +1,8 @@
 package com.napy.musicplayer.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -69,27 +71,71 @@ private fun Tile(value: String, label: String, color: Color, modifier: Modifier)
     }
 }
 
-/** Mappa una cartella di rete SMB (Samba/NAS/PC Windows) e la sincronizza in sola copia verso Musica. */
+@Composable
+private fun SourceCard(src: RemoteSource, enabled: Boolean, onSync: (Boolean) -> Unit, onDelete: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
+            .border(1.dp, if (src.sync) Violet else Border, RoundedCornerShape(16.dp)).padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(if (src.sync) Violet else Surface2),
+                contentAlignment = Alignment.Center
+            ) { Icon(if (src.sync) Icons.Rounded.CloudDownload else Icons.Rounded.Cloud, null, tint = Color.White) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(src.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(src.display, color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onDelete, enabled = enabled) { Icon(Icons.Rounded.Delete, "Rimuovi", tint = Pink) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (src.sync) "Copiata sul telefono" else "Solo archivio remoto (streaming)",
+                color = if (src.sync) Violet else Cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)
+            )
+            Text("Copia", color = TextDim, fontSize = 12.sp)
+            Spacer(Modifier.width(6.dp))
+            Switch(
+                checked = src.sync, onCheckedChange = onSync, enabled = enabled,
+                colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White)
+            )
+        }
+    }
+}
+
+/** Cartelle di rete: archivio remoto in streaming e/o copia sul telefono. */
 @Composable
 fun SyncDialog(close: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var cfg by remember { mutableStateOf(SyncPrefs.load(ctx)) }
+    var sources by remember { mutableStateOf(SyncPrefs.sources(ctx)) }
+    var localDir by remember { mutableStateOf(SyncPrefs.localDir(ctx)) }
+    var showBrowser by remember { mutableStateOf(false) }
     val st by SyncBus.state.collectAsStateWithLifecycle()
-    var testMsg by remember { mutableStateOf("") }
-    var testing by remember { mutableStateOf(false) }
     val busy = st.running
 
-    fun persist() = SyncPrefs.save(ctx, cfg)
+    fun persist() { SyncPrefs.saveSources(ctx, sources); SyncPrefs.saveLocalDir(ctx, localDir) }
     // Android 8-9: serve il permesso di scrittura per salvare in Musica
     val writePerm = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { ok -> if (ok) SyncService.start(ctx) }
     fun startSync() {
         persist()
-        if (android.os.Build.VERSION.SDK_INT <= 28 && androidx.core.content.ContextCompat.checkSelfPermission(
-                ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) writePerm.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else SyncService.start(ctx)
+        val needsWrite = sources.any { it.sync } && android.os.Build.VERSION.SDK_INT <= 28 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (needsWrite) writePerm.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else SyncService.start(ctx)
+    }
+
+    if (showBrowser) {
+        RemoteBrowserDialog(sources, onAdded = { add ->
+            sources = sources + add
+            persist()
+            showBrowser = false
+            startSync()
+        }, close = { showBrowser = false })
     }
 
     Dialog(onDismissRequest = { persist(); close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -97,8 +143,8 @@ fun SyncDialog(close: () -> Unit) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Cartella di rete", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("Samba / SMB  →  Musica del telefono", color = TextDim, fontSize = 12.sp)
+                        Text("Cartelle di rete", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Samba / SMB  ·  archivio remoto e copia", color = TextDim, fontSize = 12.sp)
                     }
                     IconButton(onClick = { persist(); close() }) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
                 }
@@ -113,47 +159,50 @@ fun SyncDialog(close: () -> Unit) {
                         Icon(Icons.Rounded.Shield, null, tint = Cyan)
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "Sincronizzazione a senso unico: i file vengono solo letti dal server e copiati qui. " +
-                                "Niente viene mai cancellato, modificato o spostato sulla cartella remota.",
+                            "Il server viene solo letto: niente viene mai cancellato, modificato o spostato sulla cartella remota.",
                             color = Color.White, fontSize = 13.sp
                         )
                     }
-                    Field(cfg.host, "Server (IP o nome)", { cfg = cfg.copy(host = it) }, "192.168.1.10", enabled = !busy)
-                    Field(cfg.share, "Condivisione", { cfg = cfg.copy(share = it) }, "musica", enabled = !busy)
-                    Field(cfg.remotePath, "Cartella nella condivisione (facoltativa)", { cfg = cfg.copy(remotePath = it) }, "Album/Rock", enabled = !busy)
-                    Field(cfg.user, "Utente (vuoto = ospite)", { cfg = cfg.copy(user = it) }, enabled = !busy)
-                    Field(cfg.password, "Password", { cfg = cfg.copy(password = it) }, password = true, enabled = !busy)
-                    Field(cfg.domain, "Dominio / gruppo di lavoro (facoltativo)", { cfg = cfg.copy(domain = it) }, "WORKGROUP", enabled = !busy)
-                    Field(cfg.localDir, "Copia in Musica/", { cfg = cfg.copy(localDir = it) }, "NAS", enabled = !busy)
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                persist(); testing = true; testMsg = "Connessione..."
-                                scope.launch {
-                                    testMsg = withContext(Dispatchers.IO) {
-                                        runCatching { SmbSync(ctx.applicationContext).test(cfg) }
-                                            .getOrElse { "Errore: ${it.message ?: it.javaClass.simpleName}" }
-                                    }
-                                    testing = false
-                                }
-                            },
-                            enabled = cfg.valid && !busy && !testing, modifier = Modifier.weight(1f).height(52.dp)
-                        ) { Icon(Icons.Rounded.Wifi, null); Spacer(Modifier.width(6.dp)); Text("Prova") }
-                        if (!busy) {
-                            Button(
-                                onClick = { startSync() },
-                                enabled = cfg.valid && !testing, modifier = Modifier.weight(2f).height(52.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.White)
-                            ) { Icon(Icons.Rounded.CloudDownload, null); Spacer(Modifier.width(8.dp)); Text("Sincronizza ora", fontWeight = FontWeight.Bold) }
-                        } else {
-                            Button(
-                                onClick = { SyncService.stop(ctx) }, modifier = Modifier.weight(2f).height(52.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Pink, contentColor = Color.Black)
-                            ) { Icon(Icons.Rounded.Stop, null); Spacer(Modifier.width(8.dp)); Text("Ferma", fontWeight = FontWeight.Bold) }
-                        }
+                    Button(
+                        onClick = { showBrowser = true }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.White)
+                    ) { Icon(Icons.Rounded.CreateNewFolder, null); Spacer(Modifier.width(8.dp)); Text("Sfoglia e aggiungi cartelle", fontWeight = FontWeight.Bold) }
+
+                    if (sources.isEmpty()) {
+                        Text(
+                            "Nessuna cartella aggiunta. Sfoglia un server e scegli quali cartelle ascoltare in streaming (archivio remoto) o copiare sul telefono.",
+                            color = TextDim, fontSize = 13.sp
+                        )
                     }
-                    if (testMsg.isNotEmpty()) Text(testMsg, color = if (testMsg.startsWith("Errore")) Pink else Cyan, fontSize = 13.sp)
+                    sources.forEach { src ->
+                        SourceCard(
+                            src, !busy,
+                            onSync = { on -> sources = sources.map { if (it.id == src.id) it.copy(sync = on) else it }; persist() },
+                            onDelete = {
+                                sources = sources.filter { it.id != src.id }; persist()
+                                scope.launch(Dispatchers.IO) { SmbSync.purge(ctx, src) }
+                            }
+                        )
+                    }
+
+                    if (sources.any { it.sync }) {
+                        Field(localDir, "Copie salvate in Musica/", { localDir = it; persist() }, "NAS", enabled = !busy)
+                    }
+
+                    if (!busy) {
+                        Button(
+                            onClick = { startSync() }, enabled = sources.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.Black)
+                        ) { Icon(Icons.Rounded.Sync, null); Spacer(Modifier.width(8.dp)); Text("Aggiorna archivi e sincronizza", fontWeight = FontWeight.Bold) }
+                    } else {
+                        Button(
+                            onClick = { SyncService.stop(ctx) }, modifier = Modifier.fillMaxWidth().height(54.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Pink, contentColor = Color.Black)
+                        ) { Icon(Icons.Rounded.Stop, null); Spacer(Modifier.width(8.dp)); Text("Ferma", fontWeight = FontWeight.Bold) }
+                    }
 
                     if (busy || st.message.isNotEmpty()) {
                         val frac = if (st.total > 0) st.done.toFloat() / st.total else 0f
@@ -162,9 +211,9 @@ fun SyncDialog(close: () -> Unit) {
                                 .border(1.dp, Border, RoundedCornerShape(18.dp)).padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(if (busy) st.phase.ifEmpty { "In corso" } else "Ultima sincronizzazione", color = Cyan, fontWeight = FontWeight.Bold)
+                            Text(if (busy) st.phase.ifEmpty { "In corso" } else "Ultima operazione", color = Cyan, fontWeight = FontWeight.Bold)
                             Text(st.message, color = Color.White, fontSize = 14.sp)
-                            if (busy) {
+                            if (busy && st.total > 0) {
                                 Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Surface2)) {
                                     Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).fillMaxHeight().background(AccentBrush))
                                 }
@@ -173,8 +222,8 @@ fun SyncDialog(close: () -> Unit) {
                                     "${size(st.bytes)} / ${size(st.totalBytes)}" + if (st.speedBps > 0) "  ·  ${size(st.speedBps)}/s" else "",
                                     color = TextDim, fontSize = 12.sp
                                 )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            } else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape), color = Pink, trackColor = Surface2)
+                            if (st.total > 0 || st.failed > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Tile("${st.copied}", "copiati", Cyan, Modifier.weight(1f))
                                 Tile("${st.skipped}", "già presenti", Violet, Modifier.weight(1f))
                                 Tile("${st.failed}", "errori", if (st.failed > 0) Pink else TextDim, Modifier.weight(1f))
@@ -189,10 +238,173 @@ fun SyncDialog(close: () -> Unit) {
                         }
                     }
                     Text(
-                        "Suggerimento: se la libreria ha un elenco di cartelle da includere, aggiungi anche Musica/${cfg.localDir.ifBlank { "NAS" }}.",
+                        "Gli archivi remoti compaiono nell'albero come \"☁ nome\" e si ascoltano in streaming (titolo, artista e album sono dedotti dai nomi di file e cartelle). " +
+                            "Con le copie in locale, includi Musica/${localDir.ifBlank { "NAS" }} se la scansione è limitata ad alcune cartelle.",
                         color = TextDim, fontSize = 11.sp
                     )
                     Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Navigatore del server: condivisioni -> cartelle, con selezione multipla e scelta archivio/copia. */
+@Composable
+fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSource>) -> Unit, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var server by remember { mutableStateOf(existing.firstOrNull()?.server ?: Server()) }
+    var connected by remember { mutableStateOf(false) }
+    var share by remember { mutableStateOf<String?>(null) }
+    var path by remember { mutableStateOf(listOf<String>()) }
+    var entries by remember { mutableStateOf(listOf<String>()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var copy by remember { mutableStateOf(false) }
+    val known = remember(existing) { existing.map { it.server }.distinctBy { it.host to it.user } }
+
+    fun load() {
+        loading = true; error = ""; selected = emptySet()
+        val s = server; val sh = share; val p = path.joinToString("/")
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Smb.listDirs(s, sh, p) } }
+            r.onSuccess { entries = it; connected = true }
+                .onFailure { error = it.message ?: it.javaClass.simpleName }
+            loading = false
+        }
+    }
+
+    fun up() {
+        when {
+            path.isNotEmpty() -> path = path.dropLast(1)
+            share != null -> share = null
+            else -> { connected = false; entries = emptyList(); return }
+        }
+        load()
+    }
+
+    fun uniqueLabel(base: String, taken: List<String>): String {
+        val b = base.replace('/', '-').ifBlank { "Rete" }
+        var n = 1; var l = b
+        while (l in taken) { n++; l = "$b ($n)" }
+        return l
+    }
+
+    fun add() {
+        val taken = existing.map { it.label }.toMutableList()
+        val picks: List<Triple<String, String, String>> = // label, share, path
+            if (selected.isEmpty()) {
+                listOf(Triple(path.lastOrNull() ?: share ?: server.host, share ?: return, path.joinToString("/")))
+            } else selected.sorted().map { name ->
+                if (share == null) Triple(name, name, "") else Triple(name, share!!, (path + name).joinToString("/"))
+            }
+        val out = picks.map { (label, sh, p) ->
+            val l = uniqueLabel(label, taken); taken += l
+            RemoteSource(java.util.UUID.randomUUID().toString(), l, server.host.trim(), sh, p, server.user.trim(), server.password, server.domain.trim(), copy)
+        }
+        onAdded(out)
+    }
+
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Bg) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (connected) up() else close() }) { Icon(Icons.Rounded.ArrowBack, "Indietro", tint = Color.White) }
+                    Column(Modifier.weight(1f)) {
+                        Text("Sfoglia la rete", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        if (connected) Text(
+                            listOfNotNull(server.host, share).plus(path).joinToString(" / "),
+                            color = Cyan, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = close) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
+                }
+                if (!connected) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (known.isNotEmpty()) {
+                            Text("Server usati", color = TextDim, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                known.forEach { k ->
+                                    AssistChip(
+                                        onClick = { server = k }, label = { Text(k.host, color = Color.White) },
+                                        colors = AssistChipDefaults.assistChipColors(containerColor = Surface2),
+                                        leadingIcon = { Icon(Icons.Rounded.Dns, null, tint = Cyan) }
+                                    )
+                                }
+                            }
+                        }
+                        Field(server.host, "Server (IP o nome)", { server = server.copy(host = it) }, "192.168.1.10")
+                        Field(server.user, "Utente (vuoto = ospite)", { server = server.copy(user = it) })
+                        Field(server.password, "Password", { server = server.copy(password = it) }, password = true)
+                        Field(server.domain, "Dominio / gruppo di lavoro (facoltativo)", { server = server.copy(domain = it) }, "WORKGROUP")
+                        Button(
+                            onClick = { share = null; path = emptyList(); load() },
+                            enabled = server.host.isNotBlank() && !loading,
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.White)
+                        ) {
+                            if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                            else { Icon(Icons.Rounded.Wifi, null); Spacer(Modifier.width(8.dp)); Text("Connetti", fontWeight = FontWeight.Bold) }
+                        }
+                        if (error.isNotEmpty()) Text("Errore: $error", color = Pink, fontSize = 13.sp)
+                    }
+                } else {
+                    Box(Modifier.weight(1f)) {
+                        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                            if (error.isNotEmpty()) item { Text("Errore: $error", color = Pink, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+                            if (!loading && error.isEmpty() && entries.isEmpty()) item {
+                                Text(if (share == null) "Nessuna condivisione visibile." else "Nessuna sottocartella: puoi aggiungere questa cartella.", color = TextDim, modifier = Modifier.padding(8.dp))
+                            }
+                            androidx.compose.foundation.lazy.items(entries) { name ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Surface1)
+                                        .clickable {
+                                            if (share == null) share = name else path = path + name
+                                            load()
+                                        }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(if (share == null) Icons.Rounded.Storage else Icons.Rounded.Folder, null, tint = Violet)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(name, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Checkbox(
+                                        checked = name in selected,
+                                        onCheckedChange = { selected = if (it) selected + name else selected - name },
+                                        colors = CheckboxDefaults.colors(checkedColor = Cyan, checkmarkColor = Color.Black, uncheckedColor = TextDim)
+                                    )
+                                }
+                            }
+                        }
+                        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter), color = Pink, trackColor = Surface1)
+                    }
+                    Column(Modifier.fillMaxWidth().background(Surface1).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (copy) "Copia sul telefono" else "Solo archivio remoto", color = if (copy) Violet else Cyan, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (copy) "I brani vengono scaricati in Musica" else "Streaming dal server, nessuna copia",
+                                    color = TextDim, fontSize = 12.sp
+                                )
+                            }
+                            Switch(
+                                checked = copy, onCheckedChange = { copy = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White)
+                            )
+                        }
+                        val canAdd = selected.isNotEmpty() || share != null
+                        Button(
+                            onClick = { add() }, enabled = canAdd && !loading,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.Black)
+                        ) {
+                            Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (selected.isNotEmpty()) "Aggiungi ${selected.size} selezionate" else if (canAdd) "Aggiungi questa cartella" else "Seleziona una condivisione",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }
