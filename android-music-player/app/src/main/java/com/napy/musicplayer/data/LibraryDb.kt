@@ -62,6 +62,9 @@ interface LibraryDao {
     )
     suspend fun tracksRecursive(folder: String): List<Track>
 
+    @Query("SELECT * FROM tracks ORDER BY folder COLLATE NOCASE, fileName COLLATE NOCASE")
+    suspend fun allTracksOrdered(): List<Track>
+
     @Query(
         "SELECT * FROM tracks WHERE title LIKE '%' || :q || '%' OR artist LIKE '%' || :q || '%' " +
             "OR album LIKE '%' || :q || '%' OR fileName LIKE '%' || :q || '%' ORDER BY title COLLATE NOCASE"

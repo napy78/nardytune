@@ -487,7 +487,13 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
                 Cover(ui.art(), 88.dp, 16.dp, Modifier.shadow(12.dp, RoundedCornerShape(16.dp), spotColor = Violet))
             }
             Spacer(Modifier.width(16.dp))
-            if (ui.album.isNotBlank()) Text(ui.album, color = TextDim, fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                if (ui.trackTotal > 0) Text(
+                    "Traccia ${ui.trackNo} / ${ui.trackTotal}", color = Cyan, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Surface2).padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+                if (ui.album.isNotBlank()) Text(ui.album, color = TextDim, fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            }
         }
 
         // TITOLO e AUTORE grandi

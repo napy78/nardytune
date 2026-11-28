@@ -38,7 +38,9 @@ data class PlayerUi(
     val durationMs: Long = 0,
     val positionMs: Long = 0,
     val shuffle: Boolean = false,
-    val repeat: Int = Player.REPEAT_MODE_OFF
+    val repeat: Int = Player.REPEAT_MODE_OFF,
+    val trackNo: Int = 0,
+    val trackTotal: Int = 0
 )
 
 sealed interface TreeNode { val key: String; val depth: Int }
@@ -185,7 +187,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         val item = c.currentMediaItem
         val md = item?.mediaMetadata
+        var no = 0; var total = 0
+        if (item != null && c.mediaItemCount > 0) {
+            val cur = c.currentMediaItemIndex
+            val f = folderOf(c, cur)
+            var s = cur; while (s > 0 && folderOf(c, s - 1) == f) s--
+            var e = cur; while (e < c.mediaItemCount - 1 && folderOf(c, e + 1) == f) e++
+            no = cur - s + 1; total = e - s + 1
+        }
         _ui.value = PlayerUi(
+            trackNo = no, trackTotal = total,
             hasMedia = item != null,
             playing = c.isPlaying,
             mediaId = item?.mediaId ?: "",
@@ -235,15 +246,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun playFromTree(t: Track) {
         viewModelScope.launch {
-            val parent = t.folder.substringBeforeLast('/', "")
-            val hasParent = tree.value.any { it is FolderNode && it.folder.path == parent }
-            val queue = if (hasParent) dao.tracksRecursive(parent) else dao.tracksRecursive(t.folder)
+            // coda = tutta la libreria in ordine di cartella, cosi' i salti cartella funzionano sempre
+            val queue = dao.allTracksOrdered()
             play(queue, queue.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
         }
     }
 
     fun playFolder(path: String, shuffle: Boolean) {
-        viewModelScope.launch { play(dao.tracksRecursive(path), 0, shuffle) }
+        viewModelScope.launch {
+            if (shuffle) { play(dao.tracksRecursive(path), 0, true); return@launch }
+            val all = dao.allTracksOrdered()
+            val first = all.indexOfFirst { it.folder == path || it.folder.startsWith("$path/") }
+            if (first >= 0) play(all, first) else play(dao.tracksRecursive(path), 0)
+        }
     }
 
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
