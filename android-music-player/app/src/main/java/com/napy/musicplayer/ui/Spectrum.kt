@@ -2,6 +2,9 @@ package com.napy.musicplayer.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.*
@@ -43,12 +46,31 @@ fun SpectrumView(playing: Boolean, modifier: Modifier = Modifier) {
     var touchX by remember { mutableStateOf<Float?>(null) }
     var widthPx by remember { mutableIntStateOf(1) }
     val measurer = rememberTextMeasurer()
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("spectrum", android.content.Context.MODE_PRIVATE) }
+    var delayMs by remember { mutableIntStateOf(prefs.getInt("delay", SpectrumBus.DEFAULT_DELAY_MS)) }
+    SideEffect { SpectrumBus.delayMs = delayMs }
+    val src = remember { FloatArray(n) }
+    val curDb = remember { FloatArray(n) { -99f } }
 
     LaunchedEffect(playing) {
+        var lastHit = 0L
         while (true) {
             withFrameNanos { t ->
-                val src = SpectrumBus.levels
-                val fresh = playing && (System.nanoTime() - SpectrumBus.stamp) < 250_000_000L
+                val now = System.nanoTime()
+                if (!playing) { SpectrumBus.queue.clear() }
+                // mostra l'istantanea piu' recente che, tenuto conto della latenza di uscita, si sta sentendo adesso
+                var latest: SpectrumBus.Snap? = null
+                val limit = now - SpectrumBus.delayMs * 1_000_000L
+                while (true) {
+                    val h = SpectrumBus.queue.peek() ?: break
+                    if (h.t <= limit) latest = SpectrumBus.queue.poll() else break
+                }
+                if (latest != null) {
+                    for (i in 0 until n) { src[i] = latest.levels[i]; curDb[i] = latest.dbs[i] }
+                    lastHit = now
+                }
+                val fresh = playing && (now - lastHit) < 300_000_000L
                 for (i in 0 until n) {
                     val target = if (fresh) src[i] else 0f
                     shown[i] = if (target > shown[i]) shown[i] + (target - shown[i]) * 0.65f else max(target, shown[i] * 0.90f)
@@ -120,10 +142,24 @@ fun SpectrumView(playing: Boolean, modifier: Modifier = Modifier) {
             }
         }
 
+        // regolazione della sincronia audio/barre (dipende dalla latenza dell'autoradio / Bluetooth)
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(10.dp))
+                .background(Bg.copy(alpha = 0.6f)).border(1.dp, Border, RoundedCornerShape(10.dp))
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("−", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                modifier = Modifier.clickable { delayMs = (delayMs - 25).coerceAtLeast(0); prefs.edit().putInt("delay", delayMs).apply() }.padding(horizontal = 8.dp, vertical = 2.dp))
+            Text("sync ${delayMs} ms", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("+", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                modifier = Modifier.clickable { delayMs = (delayMs + 25).coerceAtMost(1500); prefs.edit().putInt("delay", delayMs).apply() }.padding(horizontal = 8.dp, vertical = 2.dp))
+        }
+
         // suggerimento con frequenza e livello
         touchX?.let { tx ->
             val i = (tx / widthPx * n).toInt().coerceIn(0, n - 1)
-            val db = SpectrumBus.dbs[i].coerceAtLeast(-99f)
+            val db = curDb[i].coerceAtLeast(-99f)
             val c = SpectrumBus.centers
             Text(
                 "${if (c[i] > 0) hz(c[i]) else "-"}  ·  ${"%.0f".format(db)} dB",

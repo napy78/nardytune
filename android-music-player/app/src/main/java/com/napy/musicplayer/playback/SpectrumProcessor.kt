@@ -18,6 +18,12 @@ object SpectrumBus {
     @Volatile var centers = FloatArray(BANDS)         // frequenza centrale (Hz)
     @Volatile var dbs = FloatArray(BANDS)             // livello reale in dB (senza compensazioni)
     @Volatile var stamp = 0L                          // System.nanoTime() dell'ultimo aggiornamento
+
+    /** Istantanea dello spettro con l'istante in cui e' stata calcolata (l'audio si sente solo dopo, quando esce dal buffer). */
+    class Snap(val t: Long, val levels: FloatArray, val dbs: FloatArray)
+    val queue = java.util.concurrent.ConcurrentLinkedQueue<Snap>()
+    const val DEFAULT_DELAY_MS = 250
+    @Volatile var delayMs = DEFAULT_DELAY_MS          // ritardo di visualizzazione = latenza di uscita audio
 }
 
 /**
@@ -131,11 +137,14 @@ class SpectrumProcessor : BaseAudioProcessor() {
         SpectrumBus.dbs = rawDb
         SpectrumBus.levels = out
         SpectrumBus.stamp = System.nanoTime()
+        SpectrumBus.queue.add(SpectrumBus.Snap(SpectrumBus.stamp, out, rawDb))
+        while (SpectrumBus.queue.size > 120) SpectrumBus.queue.poll()
     }
 
     private fun clear() {
         ring.fill(0f); pos = 0; sinceFft = 0
         SpectrumBus.levels = FloatArray(SpectrumBus.BANDS)
+        SpectrumBus.queue.clear()
     }
 
     override fun onFlush() = clear()
