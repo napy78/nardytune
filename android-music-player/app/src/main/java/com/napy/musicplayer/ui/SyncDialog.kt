@@ -272,7 +272,7 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Smb.listDirs(s, sh, p) } }
             r.onSuccess { entries = it; connected = true }
-                .onFailure { error = it.message ?: it.javaClass.simpleName }
+                .onFailure { error = Smb.describe(it) }
             loading = false
         }
     }

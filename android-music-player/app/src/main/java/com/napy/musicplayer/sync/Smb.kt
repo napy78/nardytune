@@ -32,9 +32,9 @@ object Smb {
     )
 
     private val cache = HashMap<String, CIFSContext>()
+    private val guestMode = HashMap<String, Boolean>()   // host -> true = utente "GUEST", false = anonimo
 
-    @Synchronized
-    fun context(s: Server): CIFSContext = cache.getOrPut("${s.host}|${s.user}|${s.password}|${s.domain}") {
+    private fun base(): BaseContext {
         // Android ha un provider "BC" ridotto senza MD4 (serve a NTLM): lo sostituiamo con quello completo
         runCatching {
             Security.removeProvider("BC")
@@ -47,9 +47,36 @@ object Smb {
             setProperty("jcifs.smb.client.ipcSigningEnforced", "false")
             setProperty("jcifs.smb.client.dfs.disabled", "true")
         }
-        val base = BaseContext(PropertyConfiguration(p))
-        if (s.user.isBlank()) base.withCredentials(NtlmPasswordAuthenticator(null, "GUEST", ""))
-        else base.withCredentials(NtlmPasswordAuthenticator(s.domain.trim().ifBlank { null }, s.user.trim(), s.password))
+        return BaseContext(PropertyConfiguration(p))
+    }
+
+    private fun guestCtx(guest: Boolean): CIFSContext =
+        if (guest) base().withCredentials(NtlmPasswordAuthenticator(null, "GUEST", ""))
+        else base().withAnonymousCredentials()
+
+    /** Senza utente prova prima l'accesso anonimo (Samba "guest ok" / moOde) e poi l'utente GUEST (Windows). */
+    private fun probeGuest(host: String): Boolean {
+        for (guest in listOf(false, true)) {
+            try { SmbFile("smb://$host/", guestCtx(guest)).listFiles(); return guest } catch (_: Exception) {}
+        }
+        return false
+    }
+
+    @Synchronized
+    fun context(s: Server): CIFSContext = cache.getOrPut("${s.host}|${s.user}|${s.password}|${s.domain}") {
+        if (s.user.isBlank()) guestCtx(guestMode.getOrPut(s.host.trim().lowercase()) { probeGuest(s.host.trim()) })
+        else base().withCredentials(NtlmPasswordAuthenticator(s.domain.trim().ifBlank { null }, s.user.trim(), s.password))
+    }
+
+    /** Messaggio d'errore completo (tipo + cause) per capire perche' la connessione fallisce. */
+    fun describe(e: Throwable): String {
+        val parts = ArrayList<String>()
+        var t: Throwable? = e
+        while (t != null && parts.size < 3) {
+            parts += (t.message ?: t.javaClass.simpleName).take(160)
+            t = t.cause
+        }
+        return parts.distinct().joinToString(" ← ")
     }
 
     fun url(host: String, share: String?, path: String): String {
