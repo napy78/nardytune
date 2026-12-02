@@ -5,6 +5,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -78,8 +80,10 @@ fun EqBars(animate: Boolean, modifier: Modifier = Modifier) {
 
 // ------------------------------------------------------------------ app
 @Composable
-fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit) {
+fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, openFiles: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val libCount by vm.trackCount.collectAsStateWithLifecycle()
+    val scanSt by vm.scan.collectAsStateWithLifecycle()
     var showPlayer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { vm.openPlayer.collect { showPlayer = true } }
@@ -88,8 +92,8 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit) {
     Box(Modifier.fillMaxSize().background(BgBrush)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Header(vm)
-            if (!granted) {
-                PermissionCard(askPermission)
+            if (!granted || (libCount == 0 && !scanSt.running)) {
+                PermissionCard(granted, askPermission, openFiles) { vm.rescan() }
             } else {
                 TabBar(tab) { tab = it }
                 Box(Modifier.weight(1f)) {
@@ -245,13 +249,27 @@ fun ScanFoldersDialog(vm: MainViewModel, initial: Set<String>, close: () -> Unit
 }
 
 @Composable
-fun PermissionCard(ask: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Rounded.LibraryMusic, null, tint = Violet, modifier = Modifier.size(96.dp))
+fun PermissionCard(granted: Boolean, ask: () -> Unit, openFiles: () -> Unit, rescan: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Rounded.LibraryMusic, null, tint = Violet, modifier = Modifier.size(80.dp))
         Spacer(Modifier.height(16.dp))
-        Text("Serve l'accesso ai file audio per creare la libreria.", textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = TextDim)
+        Text(
+            if (granted) "Nessun brano trovato. Se la musica è su un disco USB o una scheda SD, concedi l'accesso a tutti i file."
+            else "Serve l'accesso ai file audio per creare la libreria.",
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = TextDim
+        )
         Spacer(Modifier.height(16.dp))
-        Button(ask, colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Consenti accesso") }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!granted) Button(ask, colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Consenti accesso") }
+            Button(openFiles, colors = ButtonDefaults.buttonColors(containerColor = Pink)) { Text("Accesso a tutti i file (USB/SD)") }
+            if (granted) Button(rescan, colors = ButtonDefaults.buttonColors(containerColor = Surface2)) { Text("Riscansiona") }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Se il dispositivo non mostra nessuna richiesta, da PC: adb shell pm grant com.napy.musicplayer android.permission.READ_EXTERNAL_STORAGE " +
+                "e adb shell appops set com.napy.musicplayer MANAGE_EXTERNAL_STORAGE allow",
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = TextDim, fontSize = 11.sp
+        )
     }
 }
 
