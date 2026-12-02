@@ -18,7 +18,20 @@ jobs:
       - name: Accetta licenze SDK (l'SDK e' gia' sul runner)
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleRelease --no-daemon
+      - name: Compila
+        run: set -o pipefail; ./gradlew assembleRelease --no-daemon 2>&1 | tee build.log
+      - name: Salva gli errori sul ramo ci-log
+        if: failure()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          { grep -E '^e: |error:|FAILED|What went wrong' -A4 android-music-player/build.log | head -150; } > /tmp/errors.txt || true
+          git config user.name ci; git config user.email ci@example.com
+          git checkout --orphan ci-log
+          git rm -rf . -q
+          cp /tmp/errors.txt errors.txt
+          echo "run ${{ github.run_number }} commit ${{ github.sha }}" | cat - errors.txt > e2 && mv e2 errors.txt
+          git add errors.txt && git commit -qm "errori build ${{ github.run_number }}"
+          git push -f origin ci-log
       - uses: actions/upload-artifact@v4
         with:
           name: NardiTune-apk
