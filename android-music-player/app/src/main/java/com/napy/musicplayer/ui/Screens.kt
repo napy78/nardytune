@@ -392,10 +392,11 @@ fun TreeTrackRow(n: TrackNode, ui: PlayerUi, onClick: () -> Unit) {
 fun AllTracks(vm: MainViewModel, ui: PlayerUi) {
     val q by vm.query.collectAsStateWithLifecycle()
     val list by vm.searchResults.collectAsStateWithLifecycle()
+    val mode by vm.searchMode.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         TextField(
             q, { vm.query.value = it }, singleLine = true,
-            placeholder = { Text("Cerca titolo, artista, album, file...", color = TextDim) },
+            placeholder = { Text(listOf("Cerca in tutto...", "Cerca per titolo brano...", "Cerca per autore...", "Cerca per titolo disco...")[mode], color = TextDim) },
             textStyle = TextStyle(fontSize = 16.sp, color = Color.White),
             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = TextDim) },
             shape = RoundedCornerShape(28.dp),
@@ -405,6 +406,20 @@ fun AllTracks(vm: MainViewModel, ui: PlayerUi) {
             ),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
         )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Tutto", "Brano", "Autore", "Disco").forEachIndexed { i, label ->
+                val on = i == mode
+                Text(
+                    label, color = if (on) Color.White else TextDim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                        .background(if (on) AccentBrush else Brush.linearGradient(listOf(Surface1, Surface1)))
+                        .border(1.dp, if (on) Cyan else Border, RoundedCornerShape(20.dp))
+                        .clickable { vm.searchMode.value = i }.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text("${list.size}", color = TextDim, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             items(list, key = { it.id }) { t -> TrackRow(t, ui) { vm.play(list, list.indexOf(t)) } }
         }

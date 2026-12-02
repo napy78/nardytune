@@ -65,11 +65,17 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY folder COLLATE NOCASE, fileName COLLATE NOCASE")
     suspend fun allTracksOrdered(): List<Track>
 
+    // mode: 0 tutto, 1 titolo brano, 2 artista, 3 disco (album o, se manca, nome della cartella)
     @Query(
-        "SELECT * FROM tracks WHERE title LIKE '%' || :q || '%' OR artist LIKE '%' || :q || '%' " +
-            "OR album LIKE '%' || :q || '%' OR fileName LIKE '%' || :q || '%' ORDER BY title COLLATE NOCASE"
+        "SELECT * FROM tracks WHERE " +
+            "(:mode = 0 AND (title LIKE '%' || :q || '%' OR artist LIKE '%' || :q || '%' OR album LIKE '%' || :q || '%' OR fileName LIKE '%' || :q || '%' " +
+            "OR substr(folder, length(rtrim(folder, replace(folder, '/', ''))) + 1) LIKE '%' || :q || '%')) " +
+            "OR (:mode = 1 AND title LIKE '%' || :q || '%') " +
+            "OR (:mode = 2 AND artist LIKE '%' || :q || '%') " +
+            "OR (:mode = 3 AND (album LIKE '%' || :q || '%' OR substr(folder, length(rtrim(folder, replace(folder, '/', ''))) + 1) LIKE '%' || :q || '%')) " +
+            "ORDER BY title COLLATE NOCASE"
     )
-    fun search(q: String): Flow<List<Track>>
+    fun search(q: String, mode: Int): Flow<List<Track>>
 
     @Query("SELECT COUNT(*) FROM tracks")
     fun trackCount(): Flow<Int>

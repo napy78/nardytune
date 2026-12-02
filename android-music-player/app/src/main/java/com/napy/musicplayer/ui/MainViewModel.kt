@@ -128,7 +128,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun collapseAll() { expanded.value = emptySet() }
 
     val query = MutableStateFlow("")
-    val searchResults = query.debounce(150).flatMapLatest { dao.search(it.trim()) }
+    val searchMode = MutableStateFlow(0)   // 0 tutto, 1 brano, 2 artista, 3 disco
+    val searchResults = kotlinx.coroutines.flow.combine(query.debounce(150), searchMode) { q, m -> q.trim() to m }
+        .flatMapLatest { (q, m) -> dao.search(q, m) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList<Track>())
 
     init {
