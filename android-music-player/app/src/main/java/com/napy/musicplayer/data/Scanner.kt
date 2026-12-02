@@ -103,7 +103,7 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
     private fun fsId(path: String): Long =
         (((path.hashCode().toLong() shl 31) xor path.reversed().hashCode().toLong()) and Long.MAX_VALUE ushr 1) + 1
 
-    /** Cerca file audio direttamente sui volumi montati (/storage/*, /mnt/*): USB, SD e partizioni che MediaStore non vede. */
+    /** Cerca file audio direttamente sui volumi montati (cartelle /storage e /mnt): USB, SD e partizioni che MediaStore non vede. */
     private fun fsAudioFiles(): List<java.io.File> {
         val roots = LinkedHashSet<java.io.File>()
         runCatching { roots += android.os.Environment.getExternalStorageDirectory() }
