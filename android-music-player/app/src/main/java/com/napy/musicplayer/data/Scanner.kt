@@ -1,10 +1,10 @@
 package com.napy.musicplayer.data
 
-import android.content.ContentUris
 import android.content.Context
-import android.provider.MediaStore
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
 /** Cartella trovata in MediaStore, per il selettore delle cartelle da scansionare. */
@@ -13,8 +13,9 @@ data class PickFolder(val path: String, val parent: String, val name: String, va
 data class ScanResult(val added: Int, val removed: Int, val total: Int)
 
 /**
- * Aggiorna il database locale leggendo MediaStore. E' incrementale: inserisce solo i brani
- * nuovi/modificati e rimuove quelli spariti, poi ricostruisce l'albero delle cartelle.
+ * Indicizzazione propria (senza MediaStore): esplora i volumi (memoria interna, USB, SD), legge i tag di ogni file
+ * e salva tutto nel database Room locale (memoria interna dell'app). E' incrementale: rilegge solo i file nuovi
+ * o modificati e rimuove quelli spariti, poi ricostruisce l'albero delle cartelle.
  */
 class Scanner(private val ctx: Context, private val db: LibraryDb) {
 
@@ -23,83 +24,21 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
         val known = dao.stamps().associate { it.id to it.modified }
         val inc = dao.includedOnce().map { it.path }
         val seen = HashSet<Long>()
-        val batch = ArrayList<Track>()
         var added = 0
 
-        val proj = arrayOf(
-            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.MIME_TYPE,
-            MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED
-        )
-        // niente filtro IS_MUSIC: includiamo anche audiolibri, registrazioni, podcast...
-        ctx.contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null, null
-        )?.use { c ->
-            val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val iData = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-            val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-            val iTitle = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val iArtist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val iAlbum = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val iAlbumId = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-            val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val iMime = c.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-            val iSize = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-            val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
-            while (c.moveToNext()) {
-                val id = c.getLong(iId)
-                val path = c.getString(iData) ?: continue
-                // solo le cartelle scelte (se ce ne sono): gli altri brani non entrano in 'seen' e vengono rimossi
-                if (inc.isNotEmpty() && inc.none { path.startsWith("$it/") }) continue
-                seen += id
-                val mod = c.getLong(iMod)
-                if (known[id] == mod) continue
-                val slash = path.lastIndexOf('/')
-                val artist = c.getString(iArtist)?.takeUnless { it == "<unknown>" } ?: ""
-                batch += Track(
-                    id = id,
-                    uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString(),
-                    path = path,
-                    folder = if (slash > 0) path.substring(0, slash) else "/",
-                    fileName = c.getString(iName) ?: path.substring(slash + 1),
-                    title = c.getString(iTitle) ?: path.substring(slash + 1).substringBeforeLast('.'),
-                    artist = artist,
-                    album = c.getString(iAlbum) ?: "",
-                    albumId = c.getLong(iAlbumId),
-                    durationMs = c.getLong(iDur),
-                    mime = c.getString(iMime) ?: "",
-                    size = c.getLong(iSize),
-                    modified = mod
-                )
-                if (batch.size >= 500) {
-                    added += batch.size
-                    dao.upsertTracks(batch.toList()); batch.clear(); onProgress(added)
-                }
-            }
-        }
-        // dischi USB / schede SD non indicizzati da MediaStore (tipico delle autoradio): esplorazione diretta
-        val msPaths = HashSet<String>()
-        ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)
-            ?.use { c -> while (c.moveToNext()) c.getString(0)?.let { msPaths += it } }
+        val todo = ArrayList<java.io.File>()
         for (f in fsAudioFiles()) {
             val path = f.path
-            if (path in msPaths) continue
             if (inc.isNotEmpty() && inc.none { path.startsWith("$it/") }) continue
             val id = fsId(path)
             seen += id
-            val mod = f.lastModified() / 1000
-            if (known[id] == mod) continue
-            val name = f.name
-            batch += Track(
-                id = id, uri = android.net.Uri.fromFile(f).toString(), path = path,
-                folder = path.substringBeforeLast('/', "/"), fileName = name,
-                title = name.substringBeforeLast('.'), artist = "", album = f.parentFile?.name ?: "", albumId = 0,
-                durationMs = 0, mime = mimeOf(name), size = f.length(), modified = mod
-            )
-            if (batch.size >= 500) { added += batch.size; dao.upsertTracks(batch.toList()); batch.clear(); onProgress(added) }
+            if (known[id] != f.lastModified() / 1000) todo += f
         }
-        if (batch.isNotEmpty()) { added += batch.size; dao.upsertTracks(batch.toList()); onProgress(added) }
+        for (chunk in todo.chunked(60)) {
+            val rows = chunk.chunked(15).map { part -> async { part.map { readTrack(it) } } }.awaitAll().flatten()
+            dao.upsertTracks(rows)
+            added += rows.size; onProgress(added)
+        }
 
         val gone = known.keys.filter { it !in seen }
         gone.chunked(500).forEach { dao.deleteTracks(it) }
@@ -108,23 +47,34 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
         ScanResult(added, gone.size, seen.size)
     }
 
-    /** Elenca TUTTE le cartelle con audio presenti nel telefono (ignorando la selezione), con conteggi. */
+    /** Legge i tag del file (titolo, artista, album, durata, numero traccia); se mancano usa il nome del file. */
+    private fun readTrack(f: java.io.File): Track {
+        val name = f.name
+        var title: String? = null; var artist: String? = null; var album: String? = null; var dur = 0L
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(f.path)
+            title = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
+            artist = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?: r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+            album = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            dur = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Throwable) {
+        } finally { runCatching { r.release() } }
+        return Track(
+            id = fsId(f.path), uri = android.net.Uri.fromFile(f).toString(), path = f.path,
+            folder = f.path.substringBeforeLast('/', "/"), fileName = name,
+            title = title?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.'),
+            artist = artist?.takeIf { it.isNotBlank() } ?: "",
+            album = album?.takeIf { it.isNotBlank() } ?: "",
+            albumId = 0, durationMs = dur, mime = mimeOf(name), size = f.length(), modified = f.lastModified() / 1000
+        )
+    }
+
+    /** Elenca TUTTE le cartelle con audio presenti sui volumi (ignorando la selezione), con conteggi. */
     suspend fun listAllFolders(): List<PickFolder> = withContext(Dispatchers.IO) {
         val own = HashMap<String, Int>()
-        ctx.contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media.DATA), null, null, null
-        )?.use { c ->
-            while (c.moveToNext()) {
-                val path = c.getString(0) ?: continue
-                val dir = path.substringBeforeLast('/', "")
-                if (dir.isNotEmpty()) own[dir] = (own[dir] ?: 0) + 1
-            }
-        }
-        val msAll = HashSet<String>()
-        ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)
-            ?.use { c -> while (c.moveToNext()) c.getString(0)?.let { msAll += it } }
         for (f in fsAudioFiles()) {
-            if (f.path in msAll) continue
             val dir = f.path.substringBeforeLast('/', "")
             if (dir.isNotEmpty()) own[dir] = (own[dir] ?: 0) + 1
         }
@@ -149,9 +99,9 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
         else -> "audio/*"
     }
 
-    /** Id negativo stabile derivato dal percorso (non collide con gli _ID di MediaStore, sempre positivi). */
+    /** Id negativo stabile derivato dal percorso (positivo: i brani remoti SMB hanno id negativi). */
     private fun fsId(path: String): Long =
-        -(((path.hashCode().toLong() shl 31) xor path.reversed().hashCode().toLong()) and Long.MAX_VALUE ushr 1) - 1_000_000
+        (((path.hashCode().toLong() shl 31) xor path.reversed().hashCode().toLong()) and Long.MAX_VALUE ushr 1) + 1
 
     /** Cerca file audio direttamente sui volumi montati (/storage/*, /mnt/*): USB, SD e partizioni che MediaStore non vede. */
     private fun fsAudioFiles(): List<java.io.File> {
