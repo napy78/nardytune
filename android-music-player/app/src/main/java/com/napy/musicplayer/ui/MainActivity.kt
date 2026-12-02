@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
                 // al ritorno dalle impostazioni di sistema ("accesso a tutti i file") ricontrolla e riscansiona
                 LaunchedEffect(resumeTick) {
                     granted = hasAccess(audioPerm)
-                    if (resumeTick > 0 && granted) vm.rescan()
+                    if (resumeTick > 0 && granted) vm.scanIfEmpty()
                 }
                 LaunchedEffect(Unit) {
                     if (!granted) {
@@ -43,8 +43,8 @@ class MainActivity : ComponentActivity() {
                         launcher.launch(perms.toTypedArray())
                     }
                 }
-                // aggiornamento automatico del database a ogni apertura
-                LaunchedEffect(granted) { if (granted) vm.rescan() }
+                // scansione automatica solo se il database e' vuoto (prima volta); poi solo a mano
+                LaunchedEffect(granted) { if (granted) vm.scanIfEmpty() }
                 AppScreen(vm, granted, { launcher.launch(arrayOf(audioPerm)) }, { openAllFilesAccess() })
             }
         }

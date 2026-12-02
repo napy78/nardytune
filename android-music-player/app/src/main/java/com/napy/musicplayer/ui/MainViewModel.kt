@@ -159,6 +159,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Scansione automatica solo la prima volta (database vuoto); poi si lancia a mano. */
+    fun scanIfEmpty() {
+        viewModelScope.launch { if (dao.trackCount().first() == 0) rescan() }
+    }
+
     fun rescan() {
         if (_scan.value.running) return
         viewModelScope.launch {
