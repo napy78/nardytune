@@ -107,6 +107,19 @@ private fun SourceCard(src: RemoteSource, enabled: Boolean, onSync: (Boolean) ->
     }
 }
 
+/** Volumi rimovibili montati (USB/SD) come (nome, percorso): possibili destinazioni delle copie. */
+private fun listVolumes(): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>()
+    for (base in listOf("/storage", "/mnt/media_rw")) {
+        val kids = runCatching { java.io.File(base).listFiles() }.getOrNull() ?: continue
+        for (k in kids) {
+            if (k.name == "self" || k.name == "emulated" || !k.isDirectory || !k.canRead()) continue
+            if (out.none { it.second.substringAfterLast('/') == k.name }) out += "USB/SD ${k.name}" to k.path
+        }
+    }
+    return out
+}
+
 /** Cartelle di rete: archivio remoto in streaming e/o copia sul telefono. */
 @Composable
 fun SyncDialog(close: () -> Unit) {
@@ -114,12 +127,14 @@ fun SyncDialog(close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var sources by remember { mutableStateOf(SyncPrefs.sources(ctx)) }
     var localDir by remember { mutableStateOf(SyncPrefs.localDir(ctx)) }
+    var localRoot by remember { mutableStateOf(SyncPrefs.localRoot(ctx)) }
+    val volumes = remember { listVolumes() }
     var showBrowser by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     val st by SyncBus.state.collectAsStateWithLifecycle()
     val busy = st.running
 
-    fun persist() { SyncPrefs.saveSources(ctx, sources); SyncPrefs.saveLocalDir(ctx, localDir) }
+    fun persist() { SyncPrefs.saveSources(ctx, sources); SyncPrefs.saveLocalDir(ctx, localDir); SyncPrefs.saveLocalRoot(ctx, localRoot) }
     // Android 8-9: serve il permesso di scrittura per salvare in Musica
     val writePerm = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -193,7 +208,43 @@ fun SyncDialog(close: () -> Unit) {
                     }
 
                     if (sources.any { it.sync }) {
-                        Field(localDir, "Copie salvate in Musica/", { localDir = it; persist() }, "NAS", enabled = !busy)
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
+                                .border(1.dp, Border, RoundedCornerShape(16.dp)).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.SaveAlt, null, tint = Violet)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Dove salvare le copie", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                FilterChip(
+                                    selected = localRoot.isEmpty(), enabled = !busy, onClick = { localRoot = ""; persist() },
+                                    label = { Text("Musica (memoria interna)") },
+                                    leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, null) },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Violet, selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
+                                )
+                                volumes.forEach { (name, path) ->
+                                    FilterChip(
+                                        selected = localRoot == path, enabled = !busy, onClick = { localRoot = path; persist() },
+                                        label = { Text(name) },
+                                        leadingIcon = { Icon(Icons.Rounded.Usb, null) },
+                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Violet, selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
+                                    )
+                                }
+                            }
+                            Text(
+                                "Destinazione: " + (if (localRoot.isEmpty()) "Musica" else "$localRoot/Music") +
+                                    (if (localDir.isBlank()) "" else "/${localDir.trim('/')}") + "/<cartella>/…",
+                                color = Cyan, fontSize = 12.sp
+                            )
+                            Field(localDir, "Sottocartella (vuoto = direttamente in Musica)", { localDir = it; persist() }, "NAS", enabled = !busy)
+                            if (localRoot.isNotEmpty()) Text(
+                                "Scrittura su disco USB/SD: serve \"Accesso a tutti i file\" e un disco FAT32 o exFAT (NTFS spesso è in sola lettura su Android).",
+                                color = TextDim, fontSize = 11.sp
+                            )
+                        }
                     }
 
                     if (!busy) {
@@ -217,6 +268,11 @@ fun SyncDialog(close: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(if (busy) st.phase.ifEmpty { "In corso" } else "Ultima operazione", color = Cyan, fontWeight = FontWeight.Bold)
+                            if (busy && st.found > 0 && st.total == 0) Row(verticalAlignment = Alignment.Bottom) {
+                                Text("${st.found}", color = Cyan, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+                                Spacer(Modifier.width(8.dp))
+                                Text("brani trovati", color = TextDim, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp))
+                            }
                             Text(st.message, color = Color.White, fontSize = 14.sp)
                             if (busy && st.total > 0) {
                                 Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Surface2)) {
@@ -244,7 +300,7 @@ fun SyncDialog(close: () -> Unit) {
                     }
                     Text(
                         "Gli archivi remoti compaiono nell'albero come \"☁ nome\" e si ascoltano in streaming (titolo, artista e album sono dedotti dai nomi di file e cartelle). " +
-                            "Con le copie in locale, includi Musica/${localDir.ifBlank { "NAS" }} se la scansione è limitata ad alcune cartelle.",
+                            "Con le copie in locale, includi la cartella di destinazione se la scansione è limitata ad alcune cartelle.",
                         color = TextDim, fontSize = 11.sp
                     )
                     Spacer(Modifier.height(16.dp))
@@ -507,6 +563,7 @@ private val helpSections = listOf(
     HelpSec(Icons.Rounded.Build, "Se qualcosa non va", Pink, listOf(
         "\"Errore\" alla connessione: controlla indirizzo, protocollo scelto (SMB o NFS) e che il servizio sia attivo sul NAS.",
         "Autoradio o telefono senza Wi-Fi sulla stessa rete del server: non può raggiungerlo.",
+        "Destinazione delle copie: di base la cartella Musica della memoria interna; puoi scegliere un disco USB o una scheda SD e una sottocartella (anche vuota). La scrittura su USB/SD richiede \"Accesso a tutti i file\" e un disco FAT32 o exFAT.",
         "Brani copiati in locale: se la scansione è limitata ad alcune cartelle, includi anche Musica/<cartella locale>.",
         "Rimuovere una cartella di rete toglie solo i brani dalla libreria dell'app: il server non viene toccato."
     ))

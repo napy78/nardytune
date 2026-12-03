@@ -48,6 +48,7 @@ class SmbSync(private val ctx: Context) {
                     val mime = Smb.audioExt[name.substringAfterLast('.', "").lowercase()] ?: continue
                     out += Remote({ com.emc.ecs.nfsclient.nfs.io.NfsFileInputStream(Nfs.file(src.host, export, childAbs)) },
                         rel, name, f.length(), mime, f.lastModified() / 1000)
+                    if (out.size % 20 == 0) onCount(out.size)
                 }
             }
             onCount(out.size)
@@ -68,6 +69,7 @@ class SmbSync(private val ctx: Context) {
                 else {
                     val mime = Smb.audioExt[name.substringAfterLast('.', "").lowercase()] ?: continue
                     out += Remote({ f.inputStream }, rel, name, f.length(), mime, f.lastModified() / 1000)
+                    if (out.size % 20 == 0) onCount(out.size)
                 }
             }
             onCount(out.size)
@@ -99,7 +101,9 @@ class SmbSync(private val ctx: Context) {
 
     private suspend fun index(src: RemoteSource) {
         val dao = db.dao()
-        val files = walk(src) { n -> upd { it.copy(message = "${src.label}: $n brani trovati...") } }
+        upd { it.copy(phase = "Indicizzazione archivio", found = 0) }
+        val files = walk(src) { n -> upd { it.copy(found = n, message = "${src.label}: $n brani trovati...") } }
+        upd { it.copy(found = files.size) }
         if (SyncBus.cancel) return
         val tracks = files.map { toTrack(src, it) }
         tracks.chunked(500).forEach { dao.upsertTracks(it) }
@@ -121,12 +125,15 @@ class SmbSync(private val ctx: Context) {
 
     // ------------------------------------------------------------ destinazione locale
     private fun relPath(localDir: String, label: String, dir: String): String {
-        val base = localDir.trim().trim('/').ifEmpty { "NAS" }
-        return "Music/$base/$label" + (if (dir.isEmpty()) "" else "/$dir") + "/"
+        val base = localDir.trim().trim('/')
+        return "Music/" + (if (base.isEmpty()) "" else "$base/") + label + (if (dir.isEmpty()) "" else "/$dir") + "/"
     }
 
+    private val root get() = SyncPrefs.localRoot(ctx)
+
     private fun exists(rel: String, name: String): Boolean =
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (root.isNotEmpty()) File(File(root, rel), name).exists()
+        else if (Build.VERSION.SDK_INT >= 29) {
             ctx.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID),
                 "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME}=?",
@@ -148,6 +155,17 @@ class SmbSync(private val ctx: Context) {
                 if (n < 0) return true
                 out.write(buf, 0, n); onBytes(n)
             }
+        }
+        if (root.isNotEmpty()) {
+            // disco USB / scheda SD: scrittura diretta (serve "Accesso a tutti i file" e un volume scrivibile)
+            val dir = File(root, rel).also { it.mkdirs() }
+            if (!dir.isDirectory || !dir.canWrite())
+                error("il volume ${root} non è scrivibile (concedi \"Accesso a tutti i file\"; i dischi NTFS spesso sono solo lettura: usa FAT32/exFAT)")
+            val part = File(dir, r.name + ".part")
+            val ok = part.outputStream().use { pump(it) }
+            if (ok && part.renameTo(File(dir, r.name))) return true
+            part.delete()
+            return false
         }
         if (Build.VERSION.SDK_INT >= 29) {
             val res = ctx.contentResolver
@@ -205,7 +223,7 @@ class SmbSync(private val ctx: Context) {
             for (src in sources.filter { it.sync }) {
                 if (SyncBus.cancel) break
                 try {
-                    walk(src) { n -> upd { it.copy(message = "${src.label}: $n brani trovati...") } }
+                    walk(src) { n -> upd { it.copy(found = n, message = "${src.label}: $n brani trovati...") } }
                         .forEach { files += src to it }
                 } catch (e: Exception) {
                     upd { it.copy(failed = it.failed + 1) }

@@ -59,6 +59,10 @@ object SyncPrefs {
         p(c).edit().putString("sources", a.toString()).apply()
     }
 
+    /** Volume di destinazione delle copie: "" = Musica della memoria interna, altrimenti radice di USB/SD (es. /storage/1234-ABCD). */
+    fun localRoot(c: Context) = p(c).getString("localRoot", "") ?: ""
+    fun saveLocalRoot(c: Context, s: String) { p(c).edit().putString("localRoot", s).apply() }
+
     fun localDir(c: Context) = p(c).getString("local", "NAS") ?: "NAS"
     fun saveLocalDir(c: Context, s: String) { p(c).edit().putString("local", s.trim()).apply() }
 }
@@ -75,6 +79,7 @@ data class SyncUi(
     val totalBytes: Long = 0,
     val current: String = "",
     val speedBps: Long = 0,
+    val found: Int = 0,
     val log: List<String> = emptyList()
 ) {
     val done get() = copied + skipped + failed
