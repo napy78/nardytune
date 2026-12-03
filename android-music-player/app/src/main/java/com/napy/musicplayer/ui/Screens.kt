@@ -567,10 +567,10 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
                 Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size((56 * s).dp))
             }
         }
-        val prevBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipPrevious, "Brano precedente", s) { vm.prev() } }
-        val nextBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipNext, "Brano successivo", s) { vm.next() } }
-        val prevFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastRewind, "Cartella precedente", s) { vm.prevFolder() } }
-        val nextFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastForward, "Cartella successiva", s) { vm.nextFolder() } }
+        val prevBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastRewind, "Brano precedente", s) { vm.prev() } }
+        val nextBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastForward, "Brano successivo", s) { vm.next() } }
+        val prevFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipPrevious, "Cartella precedente", s) { vm.prevFolder() } }
+        val nextFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipNext, "Cartella successiva", s) { vm.nextFolder() } }
 
         if (land) {
             // ORIZZONTALE: copertina a sinistra, controlli a destra

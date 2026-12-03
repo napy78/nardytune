@@ -68,6 +68,45 @@ object Smb {
         else base().withCredentials(NtlmPasswordAuthenticator(s.domain.trim().ifBlank { null }, s.user.trim(), s.password))
     }
 
+    data class Found(val ip: String, val name: String)
+
+    /** Cerca NAS/PC con SMB attivo (porta 445) nella rete locale (sottorete /24 di ogni interfaccia attiva). */
+    fun discover(): List<Found> {
+        val ips = LinkedHashSet<String>()
+        runCatching {
+            for (ni in java.net.NetworkInterface.getNetworkInterfaces()) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (ia in ni.interfaceAddresses) {
+                    val a = ia.address as? java.net.Inet4Address ?: continue
+                    val b = a.address
+                    for (i in 1..254) ips += "${b[0].toInt() and 255}.${b[1].toInt() and 255}.${b[2].toInt() and 255}.$i"
+                    ips -= a.hostAddress ?: ""
+                }
+            }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(48)
+        try {
+            val jobs = ips.map { ip ->
+                pool.submit<Found?> {
+                    try {
+                        java.net.Socket().use { it.connect(java.net.InetSocketAddress(ip, 445), 700) }
+                        val n = runCatching { java.net.InetAddress.getByName(ip).canonicalHostName }.getOrDefault(ip)
+                        Found(ip, if (n == ip) "" else n.substringBefore('.'))
+                    } catch (_: Exception) { null }
+                }
+            }
+            return jobs.mapNotNull { runCatching { it.get() }.getOrNull() }
+        } finally { pool.shutdownNow() }
+    }
+
+    /** Interpreta "smb://host/share/a/b", "\\host\\share\\a" o "host/share/a" in (host, share, percorso). */
+    fun parse(input: String): Triple<String, String?, String>? {
+        val t = input.trim().removePrefix("smb://").replace('\\', '/').trim('/')
+        if (t.isEmpty()) return null
+        val seg = t.split('/').filter { it.isNotEmpty() }
+        return Triple(seg[0], seg.getOrNull(1), seg.drop(2).joinToString("/"))
+    }
+
     /** Messaggio d'errore completo (tipo + cause) per capire perche' la connessione fallisce. */
     fun describe(e: Throwable): String {
         val parts = ArrayList<String>()

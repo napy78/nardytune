@@ -264,6 +264,10 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
     var error by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var copy by remember { mutableStateOf(false) }
+    var direct by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf(listOf<Smb.Found>()) }
+    var scanned by remember { mutableStateOf(false) }
     val known = remember(existing) { existing.map { it.server }.distinctBy { it.host to it.user } }
 
     fun load() {
@@ -275,6 +279,21 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                 .onFailure { error = Smb.describe(it) }
             loading = false
         }
+    }
+
+    fun discover() {
+        scanning = true; found = emptyList()
+        scope.launch {
+            found = withContext(Dispatchers.IO) { runCatching { Smb.discover() }.getOrDefault(emptyList()) }
+            scanning = false; scanned = true
+        }
+    }
+
+    fun connect() {
+        val d = Smb.parse(direct)
+        if (d != null) { server = server.copy(host = d.first); share = d.second; path = d.third.split('/').filter { it.isNotEmpty() } }
+        else { share = null; path = emptyList() }
+        load()
     }
 
     fun up() {
@@ -336,13 +355,36 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                                 }
                             }
                         }
+                        OutlinedButton(
+                            onClick = { discover() }, enabled = !scanning,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Cyan)
+                        ) {
+                            if (scanning) { CircularProgressIndicator(Modifier.size(18.dp), color = Cyan, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Ricerca NAS in corso…", color = Cyan) }
+                            else { Icon(Icons.Rounded.Search, null, tint = Cyan); Spacer(Modifier.width(8.dp)); Text("Cerca NAS nella rete", color = Cyan, fontWeight = FontWeight.Bold) }
+                        }
+                        if (scanned && !scanning && found.isEmpty()) Text("Nessun NAS trovato: inserisci l'indirizzo a mano.", color = TextDim, fontSize = 12.sp)
+                        if (found.isNotEmpty()) {
+                            Text("Trovati nella rete", color = TextDim, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                found.forEach { f ->
+                                    AssistChip(
+                                        onClick = { server = server.copy(host = f.ip) },
+                                        label = { Text(if (f.name.isEmpty()) f.ip else "${f.name} · ${f.ip}", color = Color.White) },
+                                        colors = AssistChipDefaults.assistChipColors(containerColor = Surface2),
+                                        leadingIcon = { Icon(Icons.Rounded.Storage, null, tint = Violet) }
+                                    )
+                                }
+                            }
+                        }
                         Field(server.host, "Server (IP o nome)", { server = server.copy(host = it) }, "192.168.1.10")
                         Field(server.user, "Utente (vuoto = ospite)", { server = server.copy(user = it) })
                         Field(server.password, "Password", { server = server.copy(password = it) }, password = true)
                         Field(server.domain, "Dominio / gruppo di lavoro (facoltativo)", { server = server.copy(domain = it) }, "WORKGROUP")
+                        Field(direct, "Percorso diretto (facoltativo)", { direct = it }, "smb://nas/Musica/Rock  oppure  \\\\nas\\Musica")
                         Button(
-                            onClick = { share = null; path = emptyList(); load() },
-                            enabled = server.host.isNotBlank() && !loading,
+                            onClick = { connect() },
+                            enabled = (server.host.isNotBlank() || direct.isNotBlank()) && !loading,
                             modifier = Modifier.fillMaxWidth().height(54.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.White)
                         ) {
