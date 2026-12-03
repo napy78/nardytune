@@ -301,9 +301,20 @@ private val INDENT = 22.dp
 fun TreeBrowser(vm: MainViewModel, ui: PlayerUi) {
     val rows by vm.tree.collectAsStateWithLifecycle()
     val open by vm.expanded.collectAsStateWithLifecycle()
+    val mode by vm.browseMode.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Tocca una cartella per aprirla", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Cartelle", "Artisti", "Album").forEachIndexed { i, label ->
+                val on = i == mode
+                Text(
+                    label, color = if (on) Color.White else TextDim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                        .background(if (on) AccentBrush else Brush.linearGradient(listOf(Surface1, Surface1)))
+                        .border(1.dp, if (on) Cyan else Border, RoundedCornerShape(20.dp))
+                        .clickable { vm.browseMode.value = i }.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
             if (open.isNotEmpty()) {
                 Text(
                     "Comprimi tutto", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp,
@@ -319,8 +330,9 @@ fun TreeBrowser(vm: MainViewModel, ui: PlayerUi) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
             items(rows, key = { it.key }) { node ->
                 when (node) {
-                    is FolderNode -> FolderRow(node, onToggle = { vm.toggleFolder(node.folder.path) }, onPlay = { vm.playFolder(node.folder.path, false) })
-                    is TrackNode -> TreeTrackRow(node, ui) { vm.playFromTree(node.track) }
+                    is FolderNode -> FolderRow(node, onToggle = { vm.toggleFolder(node.folder.path) },
+                        onPlay = { if (mode == 0) vm.playFolder(node.folder.path, false) else vm.playScope(node.folder.path) })
+                    is TrackNode -> TreeTrackRow(node, ui) { vm.playFromTree(node.track, node.group) }
                 }
             }
         }
@@ -352,7 +364,7 @@ fun FolderRow(n: FolderNode, onToggle: () -> Unit, onPlay: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(n.folder.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${n.folder.trackCount} brani", color = TextDim, fontSize = 13.sp)
+                Text((if (n.sub.isNotBlank()) n.sub + " · " else "") + "${n.folder.trackCount} brani", color = TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(Modifier.size(46.dp).clip(CircleShape).background(AccentBrush).clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.PlayArrow, "Riproduci cartella", tint = Color.White, modifier = Modifier.size(30.dp))
@@ -494,16 +506,13 @@ fun BigIcon(icon: ImageVector, desc: String, box: androidx.compose.ui.unit.Dp, i
 }
 
 // ------------------------------------------------------------------ now playing
+/** Pulsante di salto (brano o cartella): tutti uguali, solo icona. */
 @Composable
-private fun SkipChip(icon: ImageVector, label: String, s: Float, onClick: () -> Unit) {
-    Row(
-        Modifier.clip(RoundedCornerShape(16.dp)).background(Surface2).border(1.dp, Border, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick).padding(horizontal = (10 * s).dp, vertical = (6 * s).dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(icon, label.replace("\n", " "), tint = Cyan, modifier = Modifier.size((28 * s).dp))
-        Text(label, color = Color.White, fontSize = (11 * s).sp, lineHeight = (13 * s).sp, fontWeight = FontWeight.SemiBold)
-    }
+private fun NavBtn(icon: ImageVector, desc: String, s: Float, onClick: () -> Unit) {
+    Box(
+        Modifier.size((68 * s).dp).clip(CircleShape).background(Surface2).border(1.dp, Border, CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, desc, tint = Color.White, modifier = Modifier.size((44 * s).dp)) }
 }
 
 @Composable
@@ -558,17 +567,14 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
                 Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size((56 * s).dp))
             }
         }
-        val repeatIcon = if (ui.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
-        val shuffleBtn: @Composable () -> Unit = { BigIcon(Icons.Rounded.Shuffle, "Casuale", (44 * s).dp, (26 * s).dp, if (ui.shuffle) Cyan else TextDim) { vm.toggleShuffle() } }
-        val repeatBtn: @Composable () -> Unit = { BigIcon(repeatIcon, "Ripeti", (44 * s).dp, (26 * s).dp, if (ui.repeat == Player.REPEAT_MODE_OFF) TextDim else Cyan) { vm.cycleRepeat() } }
-        val prevBtn: @Composable () -> Unit = { BigIcon(Icons.Rounded.SkipPrevious, "Precedente", (60 * s).dp, (44 * s).dp) { vm.prev() } }
-        val nextBtn: @Composable () -> Unit = { BigIcon(Icons.Rounded.SkipNext, "Successivo", (60 * s).dp, (44 * s).dp) { vm.next() } }
-        val prevFolderBtn: @Composable () -> Unit = { SkipChip(Icons.Rounded.FastRewind, "Cartella\nprec.", s) { vm.prevFolder() } }
-        val nextFolderBtn: @Composable () -> Unit = { SkipChip(Icons.Rounded.FastForward, "Cartella\nsucc.", s) { vm.nextFolder() } }
+        val prevBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipPrevious, "Brano precedente", s) { vm.prev() } }
+        val nextBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipNext, "Brano successivo", s) { vm.next() } }
+        val prevFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastRewind, "Cartella precedente", s) { vm.prevFolder() } }
+        val nextFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastForward, "Cartella successiva", s) { vm.nextFolder() } }
 
         if (land) {
             // ORIZZONTALE: copertina a sinistra, controlli a destra
-            val cover = minOf(maxHeight - pad * 2, maxWidth * 0.42f)
+            val cover = minOf(maxHeight - pad * 2, maxWidth * 0.42f) * 0.8f
             Row(Modifier.fillMaxSize().padding(pad), horizontalArrangement = Arrangement.spacedBy(pad)) {
                 Box(Modifier.fillMaxHeight().width(cover), contentAlignment = Alignment.Center) {
                     Cover(ui.art(), cover, 20.dp, Modifier.shadow(16.dp, RoundedCornerShape(20.dp), spotColor = Violet))
@@ -579,13 +585,13 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
                     SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = (6 * s).dp))
                     seek()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        shuffleBtn(); prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn(); repeatBtn()
+                        prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn()
                     }
                 }
             }
         } else {
             // VERTICALE
-            val cover = minOf(maxWidth - pad * 2, maxHeight * 0.38f)
+            val cover = minOf(maxWidth - pad * 2, maxHeight * 0.38f) * 0.8f
             Column(Modifier.fillMaxSize().padding(horizontal = pad), horizontalAlignment = Alignment.CenterHorizontally) {
                 header()
                 Spacer(Modifier.height((4 * s).dp))
@@ -595,11 +601,7 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
                 SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = (6 * s).dp))
                 seek()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    prevBtn(); playBtn(); nextBtn()
-                }
-                Spacer(Modifier.height((6 * s).dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    shuffleBtn(); prevFolderBtn(); nextFolderBtn(); repeatBtn()
+                    prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn()
                 }
                 Spacer(Modifier.height((8 * s).dp))
             }

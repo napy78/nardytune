@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
 
     private var resumeTick by mutableIntStateOf(0)
     override fun onResume() { super.onResume(); resumeTick++ }
+    override fun onPause() { super.onPause(); vm.saveState() }
 
     private fun hasAccess(audioPerm: String): Boolean =
         ContextCompat.checkSelfPermission(this, audioPerm) == PackageManager.PERMISSION_GRANTED ||

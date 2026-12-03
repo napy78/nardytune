@@ -44,10 +44,10 @@ data class PlayerUi(
 )
 
 sealed interface TreeNode { val key: String; val depth: Int }
-data class FolderNode(val folder: Folder, override val depth: Int, val open: Boolean) : TreeNode {
+data class FolderNode(val folder: Folder, override val depth: Int, val open: Boolean, val sub: String = "") : TreeNode {
     override val key get() = "f" + folder.path
 }
-data class TrackNode(val track: Track, override val depth: Int) : TreeNode {
+data class TrackNode(val track: Track, override val depth: Int, val group: String = "") : TreeNode {
     override val key get() = "t" + track.id
 }
 
@@ -59,17 +59,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = db.dao()
     private val scanner = Scanner(app, db)
     private var controller: MediaController? = null
+    private val prefs = app.getSharedPreferences("player", android.content.Context.MODE_PRIVATE)
+    private var scope: String = prefs.getString("scope", "lib") ?: "lib"   // da dove e' stata creata la coda di riproduzione
 
     // ---------- libreria ----------
     /** Cartelle aperte nell'albero. */
-    val expanded = MutableStateFlow<Set<String>>(emptySet())
+    val expanded = MutableStateFlow<Set<String>>(prefs.getStringSet("open", emptySet())?.toSet() ?: emptySet())
     private val expandedTracks = expanded.flatMapLatest { dao.tracksInFolders(it.toList()) }
 
     /** Albero appiattito (solo righe visibili), pronto per una LazyColumn. */
-    val tree: StateFlow<List<TreeNode>> =
-        combine(dao.allFolders(), expanded, expandedTracks) { f, e, t -> buildTree(f, e, t) }
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    /** Modo di navigazione: 0 cartelle, 1 artisti, 2 album. */
+    val browseMode = MutableStateFlow(prefs.getInt("browse", 0))
+    val tree: StateFlow<List<TreeNode>> = browseMode.flatMapLatest { m ->
+        if (m == 0) combine(dao.allFolders(), expanded, expandedTracks) { f, e, t -> buildTree(f, e, t) }
+        else combine(dao.allTracksFlow(), expanded) { all, e -> buildGroupTree(m, all, e) }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val trackCount = dao.trackCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     /** Emesso quando parte una riproduzione: la UI passa al player a tutto schermo. */
@@ -103,6 +107,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return out
     }
 
+    private fun artistOf(t: Track) = t.artist.trim()
+    private fun albumOf(t: Track) = t.album.trim().ifBlank { t.folder.substringAfterLast('/') }
+
+    private fun group(key: String, name: String, ts: List<Track>): Folder {
+        val rep = ts.firstOrNull { it.album.isNotBlank() } ?: ts.first()
+        return Folder(key, "", name, ts.size, 0, rep.uri, rep.path, rep.artist, rep.album, rep.title)
+    }
+
+    private val byFolderName = compareBy<Track>({ it.folder.lowercase() }, { it.fileName.lowercase() })
+
+    /** Albero per artisti (artista > album > brani) o per album (album > brani), pronto per la LazyColumn. */
+    private fun buildGroupTree(mode: Int, all: List<Track>, open: Set<String>): List<TreeNode> {
+        val out = ArrayList<TreeNode>()
+        if (mode == 1) {
+            val byArtist = all.groupBy { artistOf(it) }.toSortedMap(compareBy<String> { it.isEmpty() }.thenBy { it.lowercase() })
+            for ((a, ts) in byArtist) {
+                val ak = "ar:$a"
+                val isOpen = ak in open
+                out += FolderNode(group(ak, a.ifEmpty { "Artista sconosciuto" }, ts), 0, isOpen)
+                if (!isOpen) continue
+                val byAlbum = ts.groupBy { albumOf(it) }.toSortedMap(compareBy<String> { it.lowercase() })
+                for ((al, ats) in byAlbum) {
+                    val bk = "al:$a\u0001$al"
+                    val o2 = bk in open
+                    out += FolderNode(group(bk, al, ats), 1, o2)
+                    if (o2) for (t in ats.sortedWith(byFolderName)) out += TrackNode(t, 2, ak)
+                }
+            }
+        } else {
+            val byAlbum = all.groupBy { albumOf(it) }.toSortedMap(compareBy<String> { it.lowercase() })
+            for ((al, ts) in byAlbum) {
+                val bk = "ab:$al"
+                val isOpen = bk in open
+                val artists = ts.map { artistOf(it) }.filter { it.isNotEmpty() }.distinct()
+                val sub = when { artists.isEmpty() -> ""; artists.size == 1 -> artists[0]; else -> "Artisti vari" }
+                out += FolderNode(group(bk, al, ts), 0, isOpen, sub)
+                if (isOpen) for (t in ts.sortedWith(byFolderName)) out += TrackNode(t, 1, bk)
+            }
+        }
+        return out
+    }
+
+    /** Ricostruisce la coda di riproduzione a partire dall'origine (libreria intera, artista, album). */
+    private fun queueFor(all: List<Track>, scope: String): List<Track> = when {
+        scope.startsWith("ar:") -> {
+            val a = scope.substring(3)
+            all.filter { artistOf(it) == a }.sortedWith(compareBy<Track>({ albumOf(it).lowercase() }, { it.folder.lowercase() }, { it.fileName.lowercase() }))
+        }
+        scope.startsWith("al:") -> {
+            val parts = scope.substring(3).split('\u0001', limit = 2)
+            all.filter { artistOf(it) == parts.getOrElse(0) { "" } && albumOf(it) == parts.getOrElse(1) { "" } }.sortedWith(byFolderName)
+        }
+        scope.startsWith("ab:") -> {
+            val al = scope.substring(3)
+            all.filter { albumOf(it) == al }.sortedWith(byFolderName)
+        }
+        else -> all
+    }
+
     // ---------- cartelle da scansionare ----------
     /** Cartelle scelte per la scansione; vuoto = tutta la memoria. */
     val included = dao.included().map { l -> l.map { it.path } }
@@ -134,6 +197,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList<Track>())
 
     init {
+        // ricorda cartelle aperte e modo di navigazione
+        viewModelScope.launch { expanded.drop(1).collect { prefs.edit().putStringSet("open", it).apply() } }
+        viewModelScope.launch { browseMode.drop(1).collect { prefs.edit().putInt("browse", it).apply() } }
         // a fine sincronizzazione di rete aggiorna la libreria
         viewModelScope.launch {
             com.napy.musicplayer.sync.SyncBus.state.map { it.running }.distinctUntilChanged()
@@ -151,11 +217,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         connectPlayer()
         viewModelScope.launch {
+            var tick = 0
             while (true) {
                 delay(400)
                 val c = controller ?: continue
-                if (c.isPlaying) _ui.update { it.copy(positionMs = c.currentPosition) }
+                if (c.isPlaying) {
+                    _ui.update { it.copy(positionMs = c.currentPosition) }
+                    if (++tick % 12 == 0) saveState()   // ogni ~5 s ricorda la posizione
+                }
             }
+        }
+    }
+
+    /** Memorizza brano, posizione e origine della coda, per riprendere da dove eri rimasto. */
+    fun saveState() {
+        val c = controller ?: return
+        val id = c.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        prefs.edit().putLong("id", id).putLong("pos", c.currentPosition).putString("scope", scope).apply()
+    }
+
+    /** All'avvio, se non sta gia' suonando nulla, ripristina l'ultimo brano e la posizione (in pausa). */
+    private fun restoreLast(c: MediaController) {
+        val id = prefs.getLong("id", -1L)
+        if (id == -1L || c.mediaItemCount > 0) return
+        val pos = prefs.getLong("pos", 0L)
+        viewModelScope.launch {
+            val q = queueFor(dao.allTracksOrdered(), scope)
+            val i = q.indexOfFirst { it.id == id }
+            if (i < 0 || c.mediaItemCount > 0) return@launch
+            c.shuffleModeEnabled = false
+            c.setMediaItems(q.map { it.toItem() }, i, pos)
+            c.prepare()
         }
     }
 
@@ -183,6 +275,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         f.addListener({
             val c = runCatching { f.get() }.getOrNull() ?: return@addListener
             controller = c
+            restoreLast(c)
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refresh()
             })
@@ -218,6 +311,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             shuffle = c.shuffleModeEnabled,
             repeat = c.repeatMode
         )
+        saveState()
     }
 
     private fun Track.toItem() = MediaItem.Builder()
@@ -251,16 +345,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Tocco su un brano nell'albero: la coda contiene tutta la cartella "genitore" (se esiste nell'albero),
      * cosi' i pulsanti cartella successiva/precedente passano alle cartelle sorelle.
      */
-    fun playFromTree(t: Track) {
+    fun playFromTree(t: Track, group: String = "") {
         viewModelScope.launch {
-            // coda = tutta la libreria in ordine di cartella, cosi' i salti cartella funzionano sempre
-            val queue = dao.allTracksOrdered()
+            // coda = tutta la libreria in ordine di cartella (cosi' i salti cartella funzionano sempre),
+            // oppure l'artista / l'album da cui e' stato scelto il brano
+            scope = group.ifEmpty { "lib" }
+            val queue = queueFor(dao.allTracksOrdered(), scope)
             play(queue, queue.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
+        }
+    }
+
+    /** Riproduce un artista o un album dall'inizio. */
+    fun playScope(group: String) {
+        viewModelScope.launch {
+            scope = group
+            play(queueFor(dao.allTracksOrdered(), group), 0)
         }
     }
 
     fun playFolder(path: String, shuffle: Boolean) {
         viewModelScope.launch {
+            scope = "lib"
             if (shuffle) { play(dao.tracksRecursive(path), 0, true); return@launch }
             val all = dao.allTracksOrdered()
             val first = all.indexOfFirst { it.folder == path || it.folder.startsWith("$path/") }

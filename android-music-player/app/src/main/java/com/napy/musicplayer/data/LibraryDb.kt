@@ -65,6 +65,9 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY folder COLLATE NOCASE, fileName COLLATE NOCASE")
     suspend fun allTracksOrdered(): List<Track>
 
+    @Query("SELECT * FROM tracks")
+    fun allTracksFlow(): Flow<List<Track>>
+
     // mode: 0 tutto, 1 titolo brano, 2 artista, 3 disco (album o, se manca, nome della cartella)
     @Query(
         "SELECT * FROM tracks WHERE " +
