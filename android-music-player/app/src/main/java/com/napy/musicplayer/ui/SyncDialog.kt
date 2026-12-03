@@ -129,6 +129,11 @@ fun SyncDialog(close: () -> Unit) {
     var localDir by remember { mutableStateOf(SyncPrefs.localDir(ctx)) }
     var localRoot by remember { mutableStateOf(SyncPrefs.localRoot(ctx)) }
     val volumes = remember { listVolumes() }
+    var pickDir by remember { mutableStateOf(false) }
+    if (pickDir) FolderPickDialog(
+        start = localRoot.ifEmpty { volumes.firstOrNull()?.second ?: "/storage" },
+        onPick = { localRoot = it; persist(); pickDir = false }, close = { pickDir = false }
+    )
     var showBrowser by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     val st by SyncBus.state.collectAsStateWithLifecycle()
@@ -207,7 +212,7 @@ fun SyncDialog(close: () -> Unit) {
                         )
                     }
 
-                    if (sources.any { it.sync }) {
+                    if (true) {
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
                                 .border(1.dp, Border, RoundedCornerShape(16.dp)).padding(12.dp),
@@ -227,15 +232,26 @@ fun SyncDialog(close: () -> Unit) {
                                 )
                                 volumes.forEach { (name, path) ->
                                     FilterChip(
-                                        selected = localRoot == path, enabled = !busy, onClick = { localRoot = path; persist() },
+                                        selected = localRoot == "$path/Music", enabled = !busy, onClick = { localRoot = "$path/Music"; persist() },
                                         label = { Text(name) },
                                         leadingIcon = { Icon(Icons.Rounded.Usb, null) },
                                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Violet, selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
                                     )
                                 }
+                                if (localRoot.isNotEmpty() && volumes.none { localRoot == "${it.second}/Music" }) FilterChip(
+                                    selected = true, enabled = !busy, onClick = { },
+                                    label = { Text(localRoot.substringAfterLast('/').ifEmpty { localRoot }) },
+                                    leadingIcon = { Icon(Icons.Rounded.Folder, null) },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Violet, selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
+                                )
+                                AssistChip(
+                                    onClick = { pickDir = true }, enabled = !busy, label = { Text("Altra cartella…", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Rounded.FolderOpen, null, tint = Cyan) },
+                                    colors = AssistChipDefaults.assistChipColors(containerColor = Surface2)
+                                )
                             }
                             Text(
-                                "Destinazione: " + (if (localRoot.isEmpty()) "Musica" else "$localRoot/Music") +
+                                "Destinazione: " + (if (localRoot.isEmpty()) "Musica" else localRoot) +
                                     (if (localDir.isBlank()) "" else "/${localDir.trim('/')}") + "/<cartella>/…",
                                 color = Cyan, fontSize = 12.sp
                             )
@@ -563,7 +579,7 @@ private val helpSections = listOf(
     HelpSec(Icons.Rounded.Build, "Se qualcosa non va", Pink, listOf(
         "\"Errore\" alla connessione: controlla indirizzo, protocollo scelto (SMB o NFS) e che il servizio sia attivo sul NAS.",
         "Autoradio o telefono senza Wi-Fi sulla stessa rete del server: non può raggiungerlo.",
-        "Destinazione delle copie: di base la cartella Musica della memoria interna; puoi scegliere un disco USB o una scheda SD e una sottocartella (anche vuota). La scrittura su USB/SD richiede \"Accesso a tutti i file\" e un disco FAT32 o exFAT.",
+        "Destinazione delle copie: di base la cartella Musica; con \"Altra cartella…\" scegli qualsiasi cartella del dispositivo. Sotto, la cartella Musica della memoria interna; puoi scegliere un disco USB o una scheda SD e una sottocartella (anche vuota). La scrittura su USB/SD richiede \"Accesso a tutti i file\" e un disco FAT32 o exFAT.",
         "Brani copiati in locale: se la scansione è limitata ad alcune cartelle, includi anche Musica/<cartella locale>.",
         "Rimuovere una cartella di rete toglie solo i brani dalla libreria dell'app: il server non viene toccato."
     ))
@@ -608,6 +624,50 @@ fun NetworkHelpDialog(close: () -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Navigatore di cartelle del dispositivo per scegliere la destinazione delle copie. */
+@Composable
+fun FolderPickDialog(start: String, onPick: (String) -> Unit, close: () -> Unit) {
+    var cur by remember { mutableStateOf(java.io.File(start).takeIf { it.isDirectory } ?: java.io.File("/storage")) }
+    val kids = remember(cur) {
+        (runCatching { cur.listFiles() }.getOrNull() ?: emptyArray()).filter { it.isDirectory && !it.name.startsWith(".") && it.name != "self" }
+            .sortedBy { it.name.lowercase() }
+    }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Bg) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { cur.parentFile?.let { cur = it } ?: close() }) { Icon(Icons.Rounded.ArrowBack, "Su", tint = Color.White) }
+                    Column(Modifier.weight(1f)) {
+                        Text("Scegli la destinazione", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(cur.path, color = Cyan, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = close) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
+                }
+                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                    if (kids.isEmpty()) item { Text("Nessuna sottocartella (o cartella non leggibile).", color = TextDim, modifier = Modifier.padding(8.dp)) }
+                    items(kids) { k ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Surface1)
+                                .clickable { cur = k }.padding(horizontal = 12.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Folder, null, tint = Violet)
+                            Spacer(Modifier.width(12.dp))
+                            Text(k.name, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Column(Modifier.fillMaxWidth().background(Surface1).padding(16.dp)) {
+                    Button(
+                        onClick = { onPick(cur.path) }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.Black)
+                    ) { Icon(Icons.Rounded.Check, null); Spacer(Modifier.width(8.dp)); Text("Usa questa cartella", fontWeight = FontWeight.Bold) }
                 }
             }
         }

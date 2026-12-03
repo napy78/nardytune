@@ -51,7 +51,7 @@ data class TrackNode(val track: Track, override val depth: Int, val group: Strin
     override val key get() = "t" + track.id
 }
 
-data class ScanUi(val running: Boolean = false, val message: String = "")
+data class ScanUi(val running: Boolean = false, val message: String = "", val phase: Int = 0, val n: Int = 0, val total: Int = 0)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -260,7 +260,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_scan.value.running) return
         viewModelScope.launch {
             _scan.value = ScanUi(true, "Scansione...")
-            val r = runCatching { scanner.scan { n -> _scan.value = ScanUi(true, "$n brani letti") } }
+            val r = runCatching { scanner.scan { ph, n, t ->
+                _scan.value = ScanUi(true, when (ph) { 0 -> "$n brani trovati..."; 1 -> "Lettura tag: $n / $t"; else -> "Pulizia..." }, ph, n, t)
+            } }
             r.onSuccess {
                 _scan.value = ScanUi(false, "+${it.added}  -${it.removed}  (${it.total} totali)")
             }.onFailure { _scan.value = ScanUi(false, "Errore: ${it.message}") }

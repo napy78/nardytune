@@ -19,7 +19,8 @@ data class ScanResult(val added: Int, val removed: Int, val total: Int)
  */
 class Scanner(private val ctx: Context, private val db: LibraryDb) {
 
-    suspend fun scan(onProgress: (Int) -> Unit = {}): ScanResult = withContext(Dispatchers.IO) {
+    /** onProgress(fase, n, totale): fase 0 = ricerca file (n trovati), 1 = lettura tag (n di totale), 2 = pulizia. */
+    suspend fun scan(onProgress: (Int, Int, Int) -> Unit = { _, _, _ -> }): ScanResult = withContext(Dispatchers.IO) {
         val dao = db.dao()
         val known = dao.stamps().associate { it.id to it.modified }
         val inc = dao.includedOnce().map { it.path }
@@ -27,19 +28,22 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
         var added = 0
 
         val todo = ArrayList<java.io.File>()
-        for (f in fsAudioFiles()) {
+        onProgress(0, 0, 0)
+        for (f in fsAudioFiles { onProgress(0, it, 0) }) {
             val path = f.path
             if (inc.isNotEmpty() && inc.none { path.startsWith("$it/") }) continue
             val id = fsId(path)
             seen += id
             if (known[id] != f.lastModified() / 1000) todo += f
         }
+        onProgress(1, 0, todo.size)
         for (chunk in todo.chunked(60)) {
             val rows = chunk.chunked(15).map { part -> async { part.map { readTrack(it) } } }.awaitAll().flatten()
             dao.upsertTracks(rows)
-            added += rows.size; onProgress(added)
+            added += rows.size; onProgress(1, added, todo.size)
         }
 
+        onProgress(2, 0, 0)
         val gone = known.keys.filter { it !in seen }
         gone.chunked(500).forEach { dao.deleteTracks(it) }
 
@@ -104,7 +108,7 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
         (((path.hashCode().toLong() shl 31) xor path.reversed().hashCode().toLong()) and Long.MAX_VALUE ushr 1) + 1
 
     /** Cerca file audio direttamente sui volumi montati (cartelle /storage e /mnt): USB, SD e partizioni che MediaStore non vede. */
-    private fun fsAudioFiles(): List<java.io.File> {
+    private fun fsAudioFiles(onFound: (Int) -> Unit = {}): List<java.io.File> {
         val roots = LinkedHashSet<java.io.File>()
         runCatching { roots += android.os.Environment.getExternalStorageDirectory() }
         for (base in listOf("/storage", "/mnt", "/mnt/media_rw")) {
@@ -124,7 +128,7 @@ class Scanner(private val ctx: Context, private val db: LibraryDb) {
             for (k in kids) {
                 if (k.name.startsWith(".")) continue
                 if (k.isDirectory) { if (k.name != "Android" && k.name != "LOST.DIR") walk(k, depth + 1) }
-                else if (k.extension.lowercase() in audioExt && k.length() > 0) out += k
+                else if (k.extension.lowercase() in audioExt && k.length() > 0) { out += k; if (out.size % 25 == 0) onFound(out.size) }
             }
         }
         for (r in roots) walk(r, 0)

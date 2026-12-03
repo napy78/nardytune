@@ -132,7 +132,7 @@ class SmbSync(private val ctx: Context) {
     private val root get() = SyncPrefs.localRoot(ctx)
 
     private fun exists(rel: String, name: String): Boolean =
-        if (root.isNotEmpty()) File(File(root, rel), name).exists()
+        if (root.isNotEmpty()) File(File(root, rel.removePrefix("Music/")), name).exists()
         else if (Build.VERSION.SDK_INT >= 29) {
             ctx.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID),
@@ -158,7 +158,7 @@ class SmbSync(private val ctx: Context) {
         }
         if (root.isNotEmpty()) {
             // disco USB / scheda SD: scrittura diretta (serve "Accesso a tutti i file" e un volume scrivibile)
-            val dir = File(root, rel).also { it.mkdirs() }
+            val dir = File(root, rel.removePrefix("Music/")).also { it.mkdirs() }
             if (!dir.isDirectory || !dir.canWrite())
                 error("il volume ${root} non è scrivibile (concedi \"Accesso a tutti i file\"; i dischi NTFS spesso sono solo lettura: usa FAT32/exFAT)")
             val part = File(dir, r.name + ".part")

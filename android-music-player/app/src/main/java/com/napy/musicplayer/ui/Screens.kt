@@ -148,6 +148,31 @@ fun Header(vm: MainViewModel) {
             Icon(Icons.Rounded.Refresh, "Aggiorna libreria", tint = Cyan, modifier = Modifier.rotate(if (scan.running) angle else 0f))
         }
     }
+    if (scan.running) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(18.dp))
+                .background(Surface1).border(1.dp, Border, RoundedCornerShape(18.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                when (scan.phase) { 0 -> "Ricerca dei file audio"; 1 -> "Lettura dei tag"; else -> "Aggiornamento libreria" },
+                color = Cyan, fontWeight = FontWeight.Bold
+            )
+            if (scan.phase <= 1) Row(verticalAlignment = Alignment.Bottom) {
+                Text("${scan.n}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (scan.phase == 0) "brani trovati" else "di ${scan.total} brani letti",
+                    color = TextDim, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp)
+                )
+            }
+            if (scan.phase == 1 && scan.total > 0)
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Surface2)) {
+                    Box(Modifier.fillMaxWidth((scan.n.toFloat() / scan.total).coerceIn(0f, 1f)).fillMaxHeight().background(AccentBrush))
+                }
+            else LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape), color = Pink, trackColor = Surface2)
+        }
+    }
     if (scan.running) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp).clip(CircleShape), color = Pink, trackColor = Surface1)
 }
 
