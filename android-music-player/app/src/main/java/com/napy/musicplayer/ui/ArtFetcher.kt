@@ -28,11 +28,12 @@ import java.security.MessageDigest
 /** Dati per ricavare una locandina: brano (uri/percorso) e tag per la ricerca online. */
 data class ArtKey(
     val uri: String, val path: String = "", val artist: String = "",
-    val album: String = "", val title: String = ""
+    val album: String = "", val title: String = "",
+    val dir: String = ""          // cartella di cui si vuole la locandina (album/artista): ha la precedenza
 ) {
     /** Brani dello stesso album condividono la stessa locandina in cache. */
     val cacheKey: String
-        get() = if (album.isNotBlank()) "a:${artist.lowercase()}|${album.lowercase()}" else "u:$uri"
+        get() = if (dir.isNotEmpty()) "d:$dir|${album.lowercase()}" else if (album.isNotBlank()) "a:${artist.lowercase()}|${album.lowercase()}" else "u:$uri"
 }
 
 /**
@@ -49,6 +50,8 @@ class ArtFetcher(private val ctx: Context, private val key: ArtKey) : Fetcher {
         var bmp: Bitmap? = null
         var src = DataSource.DISK
         if (cacheFile.exists()) bmp = BitmapFactory.decodeFile(cacheFile.path)
+        // cartella di album/artista: prima l'immagine che contiene, altrimenti quella del primo album
+        if (bmp == null && key.dir.isNotEmpty()) bmp = imageIn(File(key.dir))
         if (bmp == null) bmp = embedded()
         if (bmp == null) bmp = folderImage()
         if (bmp == null) {
@@ -75,7 +78,11 @@ class ArtFetcher(private val ctx: Context, private val key: ArtKey) : Fetcher {
 
     private fun folderImage(): Bitmap? {
         if (key.path.isEmpty()) return null
-        val dir = File(key.path).parentFile ?: return null
+        return imageIn(File(key.path).parentFile ?: return null)
+    }
+
+    /** Immagine nella cartella: nomi classici (cover, folder...), altrimenti qualsiasi immagine (meno retro/disco). */
+    private fun imageIn(dir: File): Bitmap? {
         val names = listOf("cover", "folder", "front", "albumart", "album", "artwork", "thumb")
         val exts = listOf("jpg", "jpeg", "png", "webp")
         val files = runCatching { dir.listFiles() }.getOrNull() ?: return null
@@ -85,6 +92,10 @@ class ArtFetcher(private val ctx: Context, private val key: ArtKey) : Fetcher {
                 decodeSampled(f.path)?.let { return it }
             }
         }
+        // nessun nome noto: va bene qualsiasi immagine della cartella
+        val any = files.filter { f -> f.isFile && exts.any { f.name.lowercase().endsWith(".$it") } && !f.name.startsWith(".") }
+            .sortedWith(compareBy({ f -> listOf("back", "retro", "rear", "disc", "cd", "inlay", "tray").any { f.name.lowercase().contains(it) } }, { it.name.lowercase() }))
+        for (f in any) decodeSampled(f.path)?.let { return it }
         return null
     }
 

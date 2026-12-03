@@ -46,7 +46,7 @@ fun fmt(ms: Long): String {
 
 // ------------------------------------------------------------------ copertina
 fun Track.art() = ArtKey(uri, path, artist, album, title)
-fun Folder.art() = ArtKey(artUri, artPath, artArtist, artAlbum, artTitle)
+fun Folder.art() = ArtKey(artUri, artPath, artArtist, artAlbum, artTitle, dir = path)
 fun PlayerUi.art() = ArtKey(uri, path, artist, album, title)
 
 @Composable
