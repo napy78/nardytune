@@ -130,16 +130,16 @@ fun SyncDialog(close: () -> Unit) {
     var localRoot by remember { mutableStateOf(SyncPrefs.localRoot(ctx)) }
     val volumes = remember { listVolumes() }
     var pickDir by remember { mutableStateOf(false) }
-    if (pickDir) FolderPickDialog(
-        start = localRoot.ifEmpty { volumes.firstOrNull()?.second ?: "/storage" },
-        onPick = { localRoot = it; persist(); pickDir = false }, close = { pickDir = false }
-    )
     var showBrowser by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     val st by SyncBus.state.collectAsStateWithLifecycle()
     val busy = st.running
 
     fun persist() { SyncPrefs.saveSources(ctx, sources); SyncPrefs.saveLocalDir(ctx, localDir); SyncPrefs.saveLocalRoot(ctx, localRoot) }
+    if (pickDir) FolderPickDialog(
+        start = localRoot.ifEmpty { volumes.firstOrNull()?.second ?: "/storage" },
+        onPick = { localRoot = it; persist(); pickDir = false }, close = { pickDir = false }
+    )
     // Android 8-9: serve il permesso di scrittura per salvare in Musica
     val writePerm = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
