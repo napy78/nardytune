@@ -23,12 +23,39 @@ import java.security.MessageDigest
  * rinomina o cancellazione, mai.
  */
 class SmbSync(private val ctx: Context) {
-    private class Remote(val file: SmbFile, val dir: String, val name: String, val size: Long, val mime: String, val mod: Long)
+    private class Remote(val open: () -> java.io.InputStream, val dir: String, val name: String, val size: Long, val mime: String, val mod: Long)
 
     private val db get() = (ctx.applicationContext as MusicApp).db
 
     // ------------------------------------------------------------ elenco remoto
-    private fun walk(src: RemoteSource, onCount: (Int) -> Unit): List<Remote> {
+    private fun walk(src: RemoteSource, onCount: (Int) -> Unit): List<Remote> =
+        if (src.proto == "nfs") walkNfs(src, onCount) else walkSmb(src, onCount)
+
+    private fun walkNfs(src: RemoteSource, onCount: (Int) -> Unit): List<Remote> {
+        val out = ArrayList<Remote>()
+        val export = "/" + src.share.trim('/')
+        val base = src.path.trim('/')
+        val stack = ArrayDeque<Pair<String, String>>()   // percorso relativo all'export, percorso relativo alla sorgente
+        stack.add(base to "")
+        while (stack.isNotEmpty() && !SyncBus.cancel) {
+            val (abs, rel) = stack.removeLast()
+            for (f in Nfs.file(src.host, export, abs).listFiles().orEmpty()) {
+                val name = f.name
+                if (Smb.hidden(name)) continue
+                val childAbs = if (abs.isEmpty()) name else "$abs/$name"
+                if (f.isDirectory) stack.add(childAbs to if (rel.isEmpty()) name else "$rel/$name")
+                else {
+                    val mime = Smb.audioExt[name.substringAfterLast('.', "").lowercase()] ?: continue
+                    out += Remote({ com.emc.ecs.nfsclient.nfs.io.NfsFileInputStream(Nfs.file(src.host, export, childAbs)) },
+                        rel, name, f.length(), mime, f.lastModified() / 1000)
+                }
+            }
+            onCount(out.size)
+        }
+        return out
+    }
+
+    private fun walkSmb(src: RemoteSource, onCount: (Int) -> Unit): List<Remote> {
         val out = ArrayList<Remote>()
         val stack = ArrayDeque<Pair<SmbFile, String>>()
         stack.add(Smb.root(src) to "")
@@ -40,7 +67,7 @@ class SmbSync(private val ctx: Context) {
                 if (f.isDirectory) stack.add(f to if (rel.isEmpty()) name else "$rel/$name")
                 else {
                     val mime = Smb.audioExt[name.substringAfterLast('.', "").lowercase()] ?: continue
-                    out += Remote(f, rel, name, f.length(), mime, f.lastModified() / 1000)
+                    out += Remote({ f.inputStream }, rel, name, f.length(), mime, f.lastModified() / 1000)
                 }
             }
             onCount(out.size)
@@ -58,7 +85,7 @@ class SmbSync(private val ctx: Context) {
 
     private fun toTrack(src: RemoteSource, r: Remote): Track {
         val segs = (src.path.split('/', '\\').filter { it.isNotBlank() } + r.dir.split('/').filter { it.isNotBlank() } + r.name)
-        val uri = Smb.playUri(src.host, src.share, segs)
+        val uri = if (src.proto == "nfs") Nfs.playUri(src.host, src.share, segs) else Smb.playUri(src.host, src.share, segs)
         val vdir = if (r.dir.isEmpty()) src.prefix else src.prefix + "/" + r.dir
         // tag non letti (sarebbe lento via rete): titolo dal nome file, album/artista dalle cartelle
         val title = r.name.substringBeforeLast('.').replace(Regex("^\\d{1,3}\\s*[-._)]\\s*"), "").trim().ifEmpty { r.name }
@@ -201,7 +228,7 @@ class SmbSync(private val ctx: Context) {
                 }
                 upd { it.copy(current = label) }
                 try {
-                    val done = r.file.inputStream.use { ins ->
+                    val done = r.open().use { ins ->
                         store(rel, r, ins) { n ->
                             winBytes += n
                             val now = System.currentTimeMillis()

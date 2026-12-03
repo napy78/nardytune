@@ -264,6 +264,7 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
     var error by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var copy by remember { mutableStateOf(false) }
+    var proto by remember { mutableStateOf("smb") }
     var direct by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf(listOf<Smb.Found>()) }
@@ -274,9 +275,11 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
         loading = true; error = ""; selected = emptySet()
         val s = server; val sh = share; val p = path.joinToString("/")
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Smb.listDirs(s, sh, p) } }
+            val r = withContext(Dispatchers.IO) {
+                runCatching { if (proto == "nfs") { if (sh == null) Nfs.exports(s.host.trim()) else Nfs.listDirs(s.host, sh, p) } else Smb.listDirs(s, sh, p) }
+            }
             r.onSuccess { entries = it; connected = true }
-                .onFailure { error = Smb.describe(it) }
+                .onFailure { error = Smb.describe(it) + if (proto == "nfs") "  (NFS: il server deve esportare la cartella a questo indirizzo; alcuni NAS richiedono di consentire le porte non privilegiate)" else "" }
             loading = false
         }
     }
@@ -284,13 +287,13 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
     fun discover() {
         scanning = true; found = emptyList()
         scope.launch {
-            found = withContext(Dispatchers.IO) { runCatching { Smb.discover() }.getOrDefault(emptyList()) }
+            found = withContext(Dispatchers.IO) { runCatching { Smb.discover(if (proto == "nfs") 2049 else 445) }.getOrDefault(emptyList()) }
             scanning = false; scanned = true
         }
     }
 
     fun connect() {
-        val d = Smb.parse(direct)
+        val d = if (proto == "nfs") null else Smb.parse(direct)
         if (d != null) { server = server.copy(host = d.first); share = d.second; path = d.third.split('/').filter { it.isNotEmpty() } }
         else { share = null; path = emptyList() }
         load()
@@ -316,13 +319,13 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
         val taken = existing.map { it.label }.toMutableList()
         val picks: List<Triple<String, String, String>> = // label, share, path
             if (selected.isEmpty()) {
-                listOf(Triple(path.lastOrNull() ?: share ?: server.host, share ?: return, path.joinToString("/")))
+                listOf(Triple(path.lastOrNull() ?: share?.trim('/')?.substringAfterLast('/') ?: server.host, share ?: return, path.joinToString("/")))
             } else selected.sorted().map { name ->
-                if (share == null) Triple(name, name, "") else Triple(name, share!!, (path + name).joinToString("/"))
+                if (share == null) Triple(if (proto == "nfs") name.trim('/').substringAfterLast('/').ifBlank { name } else name, name, "") else Triple(name, share!!, (path + name).joinToString("/"))
             }
         val out = picks.map { (label, sh, p) ->
             val l = uniqueLabel(label, taken); taken += l
-            RemoteSource(java.util.UUID.randomUUID().toString(), l, server.host.trim(), sh, p, server.user.trim(), server.password, server.domain.trim(), copy)
+            RemoteSource(java.util.UUID.randomUUID().toString(), l, server.host.trim(), sh, p, server.user.trim(), server.password, server.domain.trim(), copy, proto)
         }
         onAdded(out)
     }
@@ -355,15 +358,24 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                                 }
                             }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("smb" to "SMB / Samba", "nfs" to "NFS").forEach { (k, n) ->
+                                FilterChip(
+                                    selected = proto == k, onClick = { proto = k; found = emptyList(); scanned = false; error = "" },
+                                    label = { Text(n, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Violet, selectedLabelColor = Color.White)
+                                )
+                            }
+                        }
                         OutlinedButton(
                             onClick = { discover() }, enabled = !scanning,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Cyan)
                         ) {
-                            if (scanning) { CircularProgressIndicator(Modifier.size(18.dp), color = Cyan, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Ricerca NAS in corso…", color = Cyan) }
-                            else { Icon(Icons.Rounded.Search, null, tint = Cyan); Spacer(Modifier.width(8.dp)); Text("Cerca NAS nella rete", color = Cyan, fontWeight = FontWeight.Bold) }
+                            if (scanning) { CircularProgressIndicator(Modifier.size(18.dp), color = Cyan, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Ricerca in corso…", color = Cyan) }
+                            else { Icon(Icons.Rounded.Search, null, tint = Cyan); Spacer(Modifier.width(8.dp)); Text("Cerca server nella rete", color = Cyan, fontWeight = FontWeight.Bold) }
                         }
-                        if (scanned && !scanning && found.isEmpty()) Text("Nessun NAS trovato: inserisci l'indirizzo a mano.", color = TextDim, fontSize = 12.sp)
+                        if (scanned && !scanning && found.isEmpty()) Text("Nessun server trovato: inserisci l'indirizzo a mano.", color = TextDim, fontSize = 12.sp)
                         if (found.isNotEmpty()) {
                             Text("Trovati nella rete", color = TextDim, fontSize = 12.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -378,10 +390,12 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                             }
                         }
                         Field(server.host, "Server (IP o nome)", { server = server.copy(host = it) }, "192.168.1.10")
-                        Field(server.user, "Utente (vuoto = ospite)", { server = server.copy(user = it) })
-                        Field(server.password, "Password", { server = server.copy(password = it) }, password = true)
-                        Field(server.domain, "Dominio / gruppo di lavoro (facoltativo)", { server = server.copy(domain = it) }, "WORKGROUP")
-                        Field(direct, "Percorso diretto (facoltativo)", { direct = it }, "smb://nas/Musica/Rock  oppure  \\\\nas\\Musica")
+                        if (proto == "smb") {
+                            Field(server.user, "Utente (vuoto = ospite)", { server = server.copy(user = it) })
+                            Field(server.password, "Password", { server = server.copy(password = it) }, password = true)
+                            Field(server.domain, "Dominio / gruppo di lavoro (facoltativo)", { server = server.copy(domain = it) }, "WORKGROUP")
+                            Field(direct, "Percorso diretto (facoltativo)", { direct = it }, "smb://nas/Musica/Rock  oppure  \\\\nas\\Musica")
+                        } else Text("NFS v3, sola lettura: dopo \"Connetti\" scegli una delle cartelle esportate dal server.", color = TextDim, fontSize = 12.sp)
                         Button(
                             onClick = { connect() },
                             enabled = (server.host.isNotBlank() || direct.isNotBlank()) && !loading,
@@ -444,7 +458,7 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                         ) {
                             Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp))
                             Text(
-                                if (selected.isNotEmpty()) "Aggiungi ${selected.size} selezionate" else if (canAdd) "Aggiungi questa cartella" else "Seleziona una condivisione",
+                                if (selected.isNotEmpty()) "Aggiungi ${selected.size} selezionate" else if (canAdd) "Aggiungi questa cartella" else "Seleziona una condivisione / esportazione",
                                 fontWeight = FontWeight.Bold
                             )
                         }

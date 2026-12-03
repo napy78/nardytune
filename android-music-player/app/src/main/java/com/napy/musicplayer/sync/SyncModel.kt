@@ -25,11 +25,12 @@ data class RemoteSource(
     val user: String,
     val password: String,
     val domain: String,
-    val sync: Boolean
+    val sync: Boolean,
+    val proto: String = "smb"            // "smb" oppure "nfs" (per NFS: share = percorso esportato)
 ) {
     val server get() = Server(host, user, password, domain)
     val prefix get() = "$REMOTE_ROOT$label"
-    val display get() = "$host/$share" + if (path.isBlank()) "" else "/$path"
+    val display get() = (if (proto == "nfs") "nfs://" else "") + "$host/${share.trim('/')}" + if (path.isBlank()) "" else "/$path"
 }
 
 object SyncPrefs {
@@ -41,7 +42,7 @@ object SyncPrefs {
             val o = a.getJSONObject(it)
             RemoteSource(
                 o.getString("id"), o.getString("label"), o.getString("host"), o.getString("share"),
-                o.optString("path"), o.optString("user"), o.optString("pass"), o.optString("domain"), o.optBoolean("sync")
+                o.optString("path"), o.optString("user"), o.optString("pass"), o.optString("domain"), o.optBoolean("sync"), o.optString("proto", "smb")
             )
         }
     }.getOrDefault(emptyList())
@@ -52,7 +53,7 @@ object SyncPrefs {
             a.put(
                 JSONObject().put("id", it.id).put("label", it.label).put("host", it.host).put("share", it.share)
                     .put("path", it.path).put("user", it.user).put("pass", it.password)
-                    .put("domain", it.domain).put("sync", it.sync)
+                    .put("domain", it.domain).put("sync", it.sync).put("proto", it.proto)
             )
         }
         p(c).edit().putString("sources", a.toString()).apply()

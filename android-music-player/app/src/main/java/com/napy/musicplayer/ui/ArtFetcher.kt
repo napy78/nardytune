@@ -59,7 +59,7 @@ class ArtFetcher(private val ctx: Context, private val key: ArtKey) : Fetcher {
     }
 
     private fun embedded(): Bitmap? {
-        if (key.uri.isEmpty() || key.uri.startsWith("smb:")) return null
+        if (key.uri.isEmpty() || key.uri.startsWith("smb:") || key.uri.startsWith("nfs:")) return null
         val uri = Uri.parse(key.uri)
         if (Build.VERSION.SDK_INT >= 29) {
             runCatching { ctx.contentResolver.loadThumbnail(uri, Size(600, 600), null) }.getOrNull()?.let { return it }

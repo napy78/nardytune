@@ -71,7 +71,7 @@ object Smb {
     data class Found(val ip: String, val name: String)
 
     /** Cerca NAS/PC con SMB attivo (porta 445) nella rete locale (sottorete /24 di ogni interfaccia attiva). */
-    fun discover(): List<Found> {
+    fun discover(port: Int = 445): List<Found> {
         val ips = LinkedHashSet<String>()
         runCatching {
             for (ni in java.net.NetworkInterface.getNetworkInterfaces()) {
@@ -89,7 +89,7 @@ object Smb {
             val jobs = ips.map { ip ->
                 pool.submit<Found?> {
                     try {
-                        java.net.Socket().use { it.connect(java.net.InetSocketAddress(ip, 445), 700) }
+                        java.net.Socket().use { it.connect(java.net.InetSocketAddress(ip, port), 700) }
                         val n = runCatching { java.net.InetAddress.getByName(ip).canonicalHostName }.getOrDefault(ip)
                         Found(ip, if (n == ip) "" else n.substringBefore('.'))
                     } catch (_: Exception) { null }
@@ -205,12 +205,13 @@ class SmbDataSource(private val ctx: Context) : BaseDataSource(true) {
 @UnstableApi
 class SchemeDataSource(ctx: Context) : DataSource {
     private val smb = SmbDataSource(ctx)
+    private val nfs = NfsDataSource(ctx)
     private val std = DefaultDataSource.Factory(ctx).createDataSource()
     private var cur: DataSource? = null
 
-    override fun addTransferListener(l: TransferListener) { smb.addTransferListener(l); std.addTransferListener(l) }
+    override fun addTransferListener(l: TransferListener) { smb.addTransferListener(l); nfs.addTransferListener(l); std.addTransferListener(l) }
     override fun open(dataSpec: DataSpec): Long {
-        cur = if (dataSpec.uri.scheme == "smb") smb else std
+        cur = when (dataSpec.uri.scheme) { "smb" -> smb; "nfs" -> nfs; else -> std }
         return cur!!.open(dataSpec)
     }
     override fun read(buffer: ByteArray, offset: Int, length: Int) = cur!!.read(buffer, offset, length)

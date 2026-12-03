@@ -63,5 +63,7 @@ dependencies {
     // client SMB/Samba (SMB1-3) per la sincronizzazione da cartella di rete
     implementation("eu.agno3.jcifs:jcifs-ng:2.1.10") { exclude(group = "org.bouncycastle") }
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    // client NFSv3 (solo lettura)
+    implementation("com.emc.ecs:nfs-client:1.0.3")
     implementation("org.slf4j:slf4j-nop:1.7.36")
 }
