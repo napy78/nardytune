@@ -1,0 +1,15 @@
+run 34 commit 5a85c2e6b1df4f1dd7deca5b6859b44decb511bb
+> Task :app:compileReleaseKotlin FAILED
+e: file:///home/runner/work/nardytune/nardytune/android-music-player/app/src/main/java/com/napy/musicplayer/ui/SyncDialog.kt:135:36 Unresolved reference: persist
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796286790755.json
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileReleaseKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+--
+BUILD FAILED in 3m 9s
+38 actionable tasks: 38 executed
