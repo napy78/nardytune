@@ -137,7 +137,7 @@ fun SyncDialog(close: () -> Unit) {
 
     fun persist() { SyncPrefs.saveSources(ctx, sources); SyncPrefs.saveLocalDir(ctx, localDir); SyncPrefs.saveLocalRoot(ctx, localRoot) }
     if (pickDir) FolderPickDialog(
-        start = localRoot.ifEmpty { volumes.firstOrNull()?.second ?: "/storage" },
+        start = localRoot,
         onPick = { localRoot = it; persist(); pickDir = false }, close = { pickDir = false }
     )
     // Android 8-9: serve il permesso di scrittura per salvare in Musica
@@ -633,43 +633,75 @@ fun NetworkHelpDialog(close: () -> Unit) {
 /** Navigatore di cartelle del dispositivo per scegliere la destinazione delle copie. */
 @Composable
 fun FolderPickDialog(start: String, onPick: (String) -> Unit, close: () -> Unit) {
-    var cur by remember { mutableStateOf(java.io.File(start).takeIf { it.isDirectory } ?: java.io.File("/storage")) }
-    val kids = remember(cur) {
-        (runCatching { cur.listFiles() }.getOrNull() ?: emptyArray()).filter { it.isDirectory && !it.name.startsWith(".") && it.name != "self" }
-            .sortedBy { it.name.lowercase() }
+    // cur == null: elenco dei punti di partenza (memoria interna, USB/SD, ...)
+    var cur by remember { mutableStateOf<java.io.File?>(java.io.File(start).takeIf { it.isDirectory && it.canRead() }) }
+    val roots = remember {
+        val r = LinkedHashMap<String, java.io.File>()
+        runCatching { r["Memoria interna"] = android.os.Environment.getExternalStorageDirectory() }
+        listVolumes().forEach { (n, p) -> r[n] = java.io.File(p) }
+        for (p in listOf("/storage", "/mnt/media_rw", "/mnt")) java.io.File(p).takeIf { it.isDirectory }?.let { r["Radice $p"] = it }
+        r.entries.filter { it.value.isDirectory }.map { it.key to it.value }
+    }
+    val kids: List<java.io.File>? = remember(cur) {
+        cur?.let { d ->
+            runCatching { d.listFiles() }.getOrNull()?.filter { it.isDirectory && !it.name.startsWith(".") && it.name != "self" }
+                ?.sortedBy { it.name.lowercase() }
+        }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { cur.parentFile?.let { cur = it } ?: close() }) { Icon(Icons.Rounded.ArrowBack, "Su", tint = Color.White) }
+                    IconButton(onClick = { val c = cur; if (c == null) close() else cur = c.parentFile?.takeIf { it.canRead() && it.path != "/" } }) {
+                        Icon(Icons.Rounded.ArrowBack, "Su", tint = Color.White)
+                    }
                     Column(Modifier.weight(1f)) {
                         Text("Scegli la destinazione", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                        Text(cur.path, color = Cyan, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(cur?.path ?: "Punti di partenza", color = Cyan, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = close) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
                 }
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                    if (kids.isEmpty()) item { Text("Nessuna sottocartella (o cartella non leggibile).", color = TextDim, modifier = Modifier.padding(8.dp)) }
-                    items(kids) { k ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Surface1)
-                                .clickable { cur = k }.padding(horizontal = 12.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Folder, null, tint = Violet)
-                            Spacer(Modifier.width(12.dp))
-                            Text(k.name, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                    if (cur == null) {
+                        items(roots) { (name, f) -> FolderRow(name, f.path, Icons.Rounded.Storage) { cur = f } }
+                    } else {
+                        if (kids == null) item {
+                            Text(
+                                "Cartella non leggibile. Concedi \"Accesso a tutti i file\" all'app (schermata dei permessi) e riprova.",
+                                color = Pink, modifier = Modifier.padding(8.dp)
+                            )
+                        } else if (kids.isEmpty()) item { Text("Nessuna sottocartella: puoi usare questa cartella.", color = TextDim, modifier = Modifier.padding(8.dp)) }
+                        items(kids ?: emptyList()) { k -> FolderRow(k.name, null, Icons.Rounded.Folder) { cur = k } }
                     }
                 }
                 Column(Modifier.fillMaxWidth().background(Surface1).padding(16.dp)) {
                     Button(
-                        onClick = { onPick(cur.path) }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                        onClick = { cur?.let { onPick(it.path) } }, enabled = cur != null,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.Black)
-                    ) { Icon(Icons.Rounded.Check, null); Spacer(Modifier.width(8.dp)); Text("Usa questa cartella", fontWeight = FontWeight.Bold) }
+                    ) {
+                        Icon(Icons.Rounded.Check, null); Spacer(Modifier.width(8.dp))
+                        Text(if (cur == null) "Scegli prima un volume" else "Usa questa cartella", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FolderRow(name: String, sub: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Surface1)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = Violet)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = TextDim)
     }
 }
