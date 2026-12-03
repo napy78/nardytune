@@ -115,6 +115,7 @@ fun SyncDialog(close: () -> Unit) {
     var sources by remember { mutableStateOf(SyncPrefs.sources(ctx)) }
     var localDir by remember { mutableStateOf(SyncPrefs.localDir(ctx)) }
     var showBrowser by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
     val st by SyncBus.state.collectAsStateWithLifecycle()
     val busy = st.running
 
@@ -131,6 +132,7 @@ fun SyncDialog(close: () -> Unit) {
         if (needsWrite) writePerm.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else SyncService.start(ctx)
     }
 
+    if (showHelp) NetworkHelpDialog { showHelp = false }
     if (showBrowser) {
         RemoteBrowserDialog(sources, onAdded = { add ->
             sources = sources + add
@@ -148,6 +150,7 @@ fun SyncDialog(close: () -> Unit) {
                         Text("Cartelle di rete", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Samba / SMB  ·  archivio remoto e copia", color = TextDim, fontSize = 12.sp)
                     }
+                    IconButton(onClick = { showHelp = true }) { Icon(Icons.Rounded.HelpOutline, "Aiuto", tint = Cyan) }
                     IconButton(onClick = { persist(); close() }) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
                 }
                 Column(
@@ -265,6 +268,8 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
     var selected by remember { mutableStateOf(setOf<String>()) }
     var copy by remember { mutableStateOf(false) }
     var proto by remember { mutableStateOf("smb") }
+    var showHelp by remember { mutableStateOf(false) }
+    if (showHelp) NetworkHelpDialog { showHelp = false }
     var direct by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf(listOf<Smb.Found>()) }
@@ -342,6 +347,7 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                             color = Cyan, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
+                    IconButton(onClick = { showHelp = true }) { Icon(Icons.Rounded.HelpOutline, "Aiuto", tint = Cyan) }
                     IconButton(onClick = close) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
                 }
                 if (!connected) {
@@ -463,6 +469,88 @@ fun RemoteBrowserDialog(existing: List<RemoteSource>, onAdded: (List<RemoteSourc
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private data class HelpSec(val icon: androidx.compose.ui.graphics.vector.ImageVector, val title: String, val color: Color, val lines: List<String>)
+
+private val helpSections = listOf(
+    HelpSec(Icons.Rounded.Info, "Come funziona", Cyan, listOf(
+        "Le cartelle di rete si aggiungono da \"Sfoglia e aggiungi cartelle\": scegli il protocollo (SMB/Samba oppure NFS), connettiti al server e spunta le cartelle da usare.",
+        "Per ogni cartella scegli: SOLO ARCHIVIO REMOTO (i brani restano sul server e si ascoltano in streaming) oppure COPIA SUL TELEFONO (i brani vengono scaricati in Musica/<cartella locale>).",
+        "Il server viene solo LETTO: niente viene mai cancellato, modificato o spostato.",
+        "Gli archivi remoti compaiono nell'albero come \"☁ nome\". Titolo, artista e album sono dedotti dai nomi di file e cartelle (leggere i tag via rete sarebbe troppo lento).",
+        "\"Aggiorna archivi e sincronizza\" rilegge i server: aggiunge i brani nuovi e toglie quelli spariti."
+    )),
+    HelpSec(Icons.Rounded.Storage, "SMB / Samba", Violet, listOf(
+        "Server: indirizzo IP (es. 192.168.1.10) o nome del NAS/PC.",
+        "Utente vuoto = accesso ospite. Prova prima l'accesso anonimo (Samba \"guest ok\", moOde) e poi l'utente GUEST (Windows).",
+        "Con utente e password inserisci le credenziali del NAS; il dominio / gruppo di lavoro (es. WORKGROUP) è facoltativo.",
+        "Percorso diretto: puoi incollare smb://nas/Musica/Rock oppure \\\\nas\\Musica\\Rock e \"Connetti\" entra subito in quella cartella, senza passare dall'elenco delle condivisioni.",
+        "Le condivisioni nascoste (che finiscono con $) e le cartelle che iniziano con . @ # non vengono mostrate.",
+        "Supporta SMB 1, 2 e 3. Se la connessione fallisce controlla che l'utente abbia accesso in lettura alla condivisione."
+    )),
+    HelpSec(Icons.Rounded.Dns, "NFS (v3, sola lettura)", Violet, listOf(
+        "Dopo \"Connetti\" l'app chiede al server l'elenco delle cartelle esportate (come \"showmount -e\"): scegline una e naviga nelle sottocartelle.",
+        "NFS non usa utente e password: l'app si presenta come utente root (uid 0), come fa \"mount\" senza opzioni.",
+        "Funziona solo con NFSv3: un server solo NFSv4 non è supportato.",
+        "La cartella deve essere esportata verso l'indirizzo IP del telefono o dell'autoradio. Se il server mappa root su un utente anonimo (squash), quell'utente deve poter leggere i file.",
+        "Porte non privilegiate: un'app Android non può usare le porte sotto la 1024 e molti NAS le rifiutano. Su Synology/QNAP abilita nelle regole NFS \"consenti connessioni da porte non privilegiate\"; su Linux aggiungi l'opzione insecure in /etc/exports e ricarica con exportfs -ra."
+    )),
+    HelpSec(Icons.Rounded.Search, "Cerca server nella rete", Cyan, listOf(
+        "Il pulsante controlla gli indirizzi della rete a cui sei collegato (sottorete /24) e mostra come chip i server trovati, con nome e IP. Con SMB cerca sulla porta 445, con NFS sulla 2049.",
+        "Un tocco sul chip compila l'indirizzo del server. Se non trova nulla, inserisci l'indirizzo a mano: telefono e server devono essere sulla stessa rete (Wi-Fi o LAN)."
+    )),
+    HelpSec(Icons.Rounded.Build, "Se qualcosa non va", Pink, listOf(
+        "\"Errore\" alla connessione: controlla indirizzo, protocollo scelto (SMB o NFS) e che il servizio sia attivo sul NAS.",
+        "Autoradio o telefono senza Wi-Fi sulla stessa rete del server: non può raggiungerlo.",
+        "Brani copiati in locale: se la scansione è limitata ad alcune cartelle, includi anche Musica/<cartella locale>.",
+        "Rimuovere una cartella di rete toglie solo i brani dalla libreria dell'app: il server non viene toccato."
+    ))
+)
+
+/** Guida alle cartelle di rete: SMB, NFS, ricerca server, risoluzione problemi. */
+@Composable
+fun NetworkHelpDialog(close: () -> Unit) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Bg) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Aiuto · rete", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Samba / SMB, NFS e ricerca dei server", color = TextDim, fontSize = 12.sp)
+                    }
+                    IconButton(onClick = close) { Icon(Icons.Rounded.Close, "Chiudi", tint = Color.White) }
+                }
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    helpSections.forEach { sec ->
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface1)
+                                .border(1.dp, Border, RoundedCornerShape(18.dp)).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(36.dp).clip(CircleShape).background(sec.color.copy(alpha = 0.25f)), contentAlignment = Alignment.Center) {
+                                    Icon(sec.icon, null, tint = sec.color)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(sec.title, color = sec.color, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            }
+                            sec.lines.forEach { l ->
+                                Row {
+                                    Text("•", color = sec.color, modifier = Modifier.padding(end = 8.dp))
+                                    Text(l, color = Color.White, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
