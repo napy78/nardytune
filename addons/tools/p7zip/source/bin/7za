@@ -1,2 +1,0 @@
-#!/bin/sh
-exec /storage/.xbmc/addons/tools.p7zip/bin/7za.bin "$@"

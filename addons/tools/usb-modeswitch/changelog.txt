@@ -1,9 +1,0 @@
-4.3.0
-- rebuild for addon api bump
-- update to usb-modeswitch-2.2.0
-
-4.1.0
-- rebuild for addon api bump
-
-4.0.0
-- initial release
