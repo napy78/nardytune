@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -95,15 +96,15 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
         if (split) {
             Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Column(Modifier.weight(0.4f).fillMaxHeight()) {
-                    Header(vm)
+                    Header(vm, compact = true)
                     TabBar(tab) { tab = it }
                     if (tab == 0) BrowseModeBar(vm)
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                         if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
                     }
                 }
                 Column(Modifier.weight(0.6f).fillMaxHeight()) {
-                    Box(Modifier.weight(1f)) {
+                    Box(Modifier.weight(1f).clipToBounds()) {
                         if (tab == 0) TreeBrowser(vm, ui, showModes = false) else AllTracks(vm, ui)
                     }
                 }
@@ -132,7 +133,7 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
 }
 
 @Composable
-fun Header(vm: MainViewModel) {
+fun Header(vm: MainViewModel, compact: Boolean = false) {
     val count by vm.trackCount.collectAsStateWithLifecycle()
     val scan by vm.scan.collectAsStateWithLifecycle()
     val included by vm.included.collectAsStateWithLifecycle()
@@ -143,11 +144,11 @@ fun Header(vm: MainViewModel) {
     if (showPicker) ScanFoldersDialog(vm, included.toSet()) { showPicker = false }
     val spin = rememberInfiniteTransition(label = "spin")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "a")
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = if (compact) 12.dp else 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
                 "NardiTune",
-                style = TextStyle(brush = AccentBrush, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold),
+                style = TextStyle(brush = AccentBrush, fontSize = if (compact) 20.sp else 28.sp, fontWeight = FontWeight.ExtraBold),
                 maxLines = 1, softWrap = false
             )
             Text(
@@ -155,17 +156,17 @@ fun Header(vm: MainViewModel) {
                 color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = { vm.loadPickList(); showPicker = true }, modifier = Modifier.size(52.dp).clip(CircleShape).background(Surface1)) {
+        IconButton(onClick = { vm.loadPickList(); showPicker = true }, modifier = Modifier.size(if (compact) 40.dp else 52.dp).clip(CircleShape).background(Surface1)) {
             BadgedBox(badge = { if (included.isNotEmpty()) Badge { Text("${included.size}") } }) {
                 Icon(Icons.Rounded.CreateNewFolder, "Cartelle da scansionare", tint = Color.White)
             }
         }
-        Spacer(Modifier.width(8.dp))
-        IconButton(onClick = { showSync = true }, modifier = Modifier.size(52.dp).clip(CircleShape).background(Surface1)) {
+        Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
+        IconButton(onClick = { showSync = true }, modifier = Modifier.size(if (compact) 40.dp else 52.dp).clip(CircleShape).background(Surface1)) {
             Icon(Icons.Rounded.CloudDownload, "Cartella di rete", tint = if (sync.running) Pink else Color.White)
         }
-        Spacer(Modifier.width(8.dp))
-        IconButton(onClick = vm::rescan, modifier = Modifier.size(52.dp).clip(CircleShape).background(Surface1)) {
+        Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
+        IconButton(onClick = vm::rescan, modifier = Modifier.size(if (compact) 40.dp else 52.dp).clip(CircleShape).background(Surface1)) {
             Icon(Icons.Rounded.Refresh, "Aggiorna libreria", tint = Cyan, modifier = Modifier.rotate(if (scan.running) angle else 0f))
         }
     }
@@ -577,7 +578,7 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close
 
     BoxWithConstraints(if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(BgBrush).statusBarsPadding().navigationBarsPadding()) {
         val land = maxWidth > maxHeight * 1.15f
-        val s = ((if (land) maxHeight else maxWidth).value / 400f).coerceIn(0.55f, 1.25f)
+        val s = if (embedded) (maxWidth.value / 420f).coerceIn(0.55f, 1.0f) else ((if (land) maxHeight else maxWidth).value / 400f).coerceIn(0.55f, 1.25f)
         val pad = (16 * s).dp
 
         // ---- blocchi riutilizzabili
@@ -626,7 +627,21 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close
         val prevFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipPrevious, "Cartella precedente", s) { vm.prevFolder() } }
         val nextFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipNext, "Cartella successiva", s) { vm.nextFolder() } }
 
-        if (land) {
+        if (embedded) {
+            // COLONNA STRETTA (schermo diviso): miniatura + titoli, spettro, barra, tasti
+            Column(Modifier.fillMaxSize().padding(horizontal = pad, vertical = (6 * s).dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cover(ui.art(), (84 * s).dp, 14.dp)
+                    Spacer(Modifier.width((10 * s).dp))
+                    Column(Modifier.weight(1f)) { info() }
+                }
+                SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().heightIn(min = 20.dp).padding(vertical = (4 * s).dp))
+                seek()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn()
+                }
+            }
+        } else if (land) {
             // ORIZZONTALE: copertina a sinistra, controlli a destra
             val cover = minOf(maxHeight - pad * 2, maxWidth * 0.42f) * 0.8f
             Row(Modifier.fillMaxSize().padding(pad), horizontalArrangement = Arrangement.spacedBy(pad)) {
