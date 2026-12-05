@@ -98,7 +98,7 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
                 Column(Modifier.weight(0.4f).fillMaxHeight()) {
                     Header(vm, compact = true)
                     TabBar(tab) { tab = it }
-                    if (tab == 0) BrowseModeBar(vm)
+                    if (tab == 0) BrowseModeBar(vm, compact = true)
                     Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                         if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
                     }
@@ -346,24 +346,28 @@ private val INDENT = 22.dp
 
 /** Selettore Cartelle / Artisti / Album (+ "Comprimi tutto"). */
 @Composable
-fun BrowseModeBar(vm: MainViewModel) {
+fun BrowseModeBar(vm: MainViewModel, compact: Boolean = false) {
     val open by vm.expanded.collectAsStateWithLifecycle()
     val mode by vm.browseMode.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
         listOf("Cartelle", "Artisti", "Album").forEachIndexed { i, label ->
             val on = i == mode
             Text(
-                label, color = if (on) Color.White else TextDim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                label, color = if (on) Color.White else TextDim, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 13.sp else 14.sp, maxLines = 1, softWrap = false,
                 modifier = Modifier.clip(RoundedCornerShape(20.dp))
                     .background(if (on) AccentBrush else Brush.linearGradient(listOf(Surface1, Surface1)))
                     .border(1.dp, if (on) Cyan else Border, RoundedCornerShape(20.dp))
-                    .clickable { vm.browseMode.value = i }.padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clickable { vm.browseMode.value = i }.padding(horizontal = if (compact) 10.dp else 16.dp, vertical = 8.dp)
             )
         }
         Spacer(Modifier.weight(1f))
         if (open.isNotEmpty()) {
-            Text(
-                "Comprimi tutto", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            if (compact) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(Surface1).border(1.dp, Border, CircleShape).clickable { vm.collapseAll() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.UnfoldLess, "Comprimi tutto", tint = Cyan, modifier = Modifier.size(24.dp))
+                }
+            } else Text(
+                "Comprimi tutto", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false,
                 modifier = Modifier.clip(CircleShape).clickable { vm.collapseAll() }.padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
