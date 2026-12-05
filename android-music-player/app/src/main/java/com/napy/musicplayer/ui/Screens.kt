@@ -97,13 +97,14 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
                 Column(Modifier.weight(0.4f).fillMaxHeight()) {
                     Header(vm)
                     TabBar(tab) { tab = it }
+                    if (tab == 0) BrowseModeBar(vm)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
                     }
                 }
                 Column(Modifier.weight(0.6f).fillMaxHeight()) {
                     Box(Modifier.weight(1f)) {
-                        if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
+                        if (tab == 0) TreeBrowser(vm, ui, showModes = false) else AllTracks(vm, ui)
                     }
                 }
             }
@@ -146,7 +147,8 @@ fun Header(vm: MainViewModel) {
         Column(Modifier.weight(1f)) {
             Text(
                 "NardiTune",
-                style = TextStyle(brush = AccentBrush, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                style = TextStyle(brush = AccentBrush, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold),
+                maxLines = 1, softWrap = false
             )
             Text(
                 if (scan.message.isNotEmpty()) scan.message else "$count brani in libreria",
@@ -341,31 +343,39 @@ fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
 // ------------------------------------------------------------------ albero cartelle
 private val INDENT = 22.dp
 
+/** Selettore Cartelle / Artisti / Album (+ "Comprimi tutto"). */
 @Composable
-fun TreeBrowser(vm: MainViewModel, ui: PlayerUi) {
+fun BrowseModeBar(vm: MainViewModel) {
+    val open by vm.expanded.collectAsStateWithLifecycle()
+    val mode by vm.browseMode.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Cartelle", "Artisti", "Album").forEachIndexed { i, label ->
+            val on = i == mode
+            Text(
+                label, color = if (on) Color.White else TextDim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                    .background(if (on) AccentBrush else Brush.linearGradient(listOf(Surface1, Surface1)))
+                    .border(1.dp, if (on) Cyan else Border, RoundedCornerShape(20.dp))
+                    .clickable { vm.browseMode.value = i }.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (open.isNotEmpty()) {
+            Text(
+                "Comprimi tutto", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier.clip(CircleShape).clickable { vm.collapseAll() }.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun TreeBrowser(vm: MainViewModel, ui: PlayerUi, showModes: Boolean = true) {
     val rows by vm.tree.collectAsStateWithLifecycle()
     val open by vm.expanded.collectAsStateWithLifecycle()
     val mode by vm.browseMode.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Cartelle", "Artisti", "Album").forEachIndexed { i, label ->
-                val on = i == mode
-                Text(
-                    label, color = if (on) Color.White else TextDim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(if (on) AccentBrush else Brush.linearGradient(listOf(Surface1, Surface1)))
-                        .border(1.dp, if (on) Cyan else Border, RoundedCornerShape(20.dp))
-                        .clickable { vm.browseMode.value = i }.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            if (open.isNotEmpty()) {
-                Text(
-                    "Comprimi tutto", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    modifier = Modifier.clip(CircleShape).clickable { vm.collapseAll() }.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-            }
-        }
+        if (showModes) BrowseModeBar(vm)
         if (rows.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Nessun brano trovato.\nPremi il pulsante di aggiornamento in alto.", color = TextDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
