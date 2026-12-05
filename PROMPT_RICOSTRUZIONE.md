@@ -47,15 +47,24 @@ Tre modalità di navigazione della libreria:
 - **Album**: griglia di copertine, poi i brani.
 
 Altre funzioni:
-- **Ricerca** con selezione dell'ambito (tutto / brani / artisti / album / cartelle).
-- **Mini-player** sempre visibile in basso.
-- **Player a schermo intero** responsivo: layout verticale per telefono, orizzontale con copertina a sinistra e controlli a destra per autoradio.
-- Nel player: copertina grande, titolo/artista/album, barra di avanzamento con seek, tempo trascorso e totale, shuffle, repeat, coda.
+- **Ricerca** (scheda "Cerca") con selezione dell'ambito (tutto / brani / artisti / album / cartelle).
+- **Mini-player** sempre visibile in basso (copertina, titolo, artista, precedente/play/successivo, barra sottile di avanzamento). Toccandolo si apre il **player a schermo intero**, che si chiude con la freccia verso il basso o con il tasto indietro.
+- **Player a schermo intero** responsivo: layout verticale per telefono, orizzontale con copertina a sinistra e controlli a destra per schermi larghi.
+- Nel player: copertina grande, titolo/artista/album con numero traccia, formato, barra di avanzamento con seek, tempo trascorso e totale, spettro.
+- **Layout per schermo largo (autoradio orizzontale)**: se la larghezza e' >= 600 dp e > 1,3 x l'altezza (e i permessi sono concessi e la libreria non e' vuota), lo schermo si divide in due colonne a tutta altezza:
+  - **sinistra (40%)**: testata compatta (titolo "NardiTune" a 20 sp su una riga e tre pulsanti tondi da 40 dp: cartelle da scansionare, rete, aggiorna), banner di scansione, schede Cartelle/Cerca, selettore Cartelle/Artisti/Album (versione compatta: testo su una riga, margini ridotti, "Comprimi tutto" come icona `UnfoldLess` invece del testo, che nella colonna stretta andrebbe a capo una lettera per riga) e, in fondo, il mini-player in versione compatta (copertina e titoli sopra, tre pulsanti sotto);
+  - **destra (60%)**: solo l'elenco (albero o risultati), con i contenuti ritagliati ai bordi del pannello.
+  - Il player a schermo intero NON e' mai incorporato nelle colonne: si apre solo dal mini-player, sopra a tutto, come in verticale.
+  - In verticale la schermata e' una colonna unica: testata, schede, elenco, mini-player.
 - **Tasti di navigazione, 4 pulsanti con icone precise**:
   - ⏮ `Icons.Rounded.SkipPrevious` (con la tacca) = **cartella precedente**
   - ⏪ `Icons.Rounded.FastRewind` = **brano precedente**
   - ⏩ `Icons.Rounded.FastForward` = **brano successivo**
   - ⏭ `Icons.Rounded.SkipNext` (con la tacca) = **cartella successiva**
+
+### Coda e salti cartella
+- Quando si tocca un brano (nell'albero o nei risultati della ricerca) la coda di riproduzione e' **l'intera libreria ordinata per cartella**, con partenza dal brano scelto (oppure solo l'artista o l'album se si arriva da quelle viste). Cosi' i tasti cartella precedente/successiva funzionano sempre, anche per un brano trovato con la ricerca.
+- I salti cartella cercano nella coda il primo brano di una cartella diversa (avanti) o l'inizio della cartella precedente (indietro), usando il campo extra `folder` dei metadati.
 
 ### Copertine (`ArtFetcher`, fetcher Coil personalizzato)
 
@@ -128,6 +137,9 @@ File `.github/workflows/android-music-player.yml`, workflow "Build NardiTune APK
 - **su push**, crea una prerelease `narditune-build-<run_number>` con `NardiTune.apk` allegato.
 
 ## 7. Trappole note del codice (evitale)
+
+- Un `Text` senza `maxLines`/`softWrap = false` in una riga stretta va a capo lettera per lettera e gonfia l'altezza della riga: nelle colonne strette usa icone al posto del testo lungo o impedisci l'a-capo.
+- I contenitori scorrevoli (LazyColumn) non ritagliano sull'asse trasversale: se disegni con `drawBehind` o hai figli che sbordano, aggiungi `clipToBounds()` al pannello.
 
 - Un `/*` dentro un commento KDoc apre un commento annidato: non scriverlo.
 - In Compose le funzioni locali vanno dichiarate **prima** dell'uso (per esempio `persist()` prima dei dialoghi che la chiamano).
