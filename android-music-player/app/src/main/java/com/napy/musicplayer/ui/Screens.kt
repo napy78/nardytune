@@ -99,9 +99,8 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
                     Header(vm, compact = true)
                     TabBar(tab) { tab = it }
                     if (tab == 0) BrowseModeBar(vm, compact = true)
-                    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                        if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
-                    }
+                    Spacer(Modifier.weight(1f))
+                    if (ui.hasMedia) MiniPlayer(vm, ui, compact = true) { showPlayer = true }
                 }
                 Column(Modifier.weight(0.6f).fillMaxHeight()) {
                     Box(Modifier.weight(1f).clipToBounds()) {
@@ -123,12 +122,12 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
                 if (ui.hasMedia) MiniPlayer(vm, ui) { showPlayer = true }
                 Spacer(Modifier.navigationBarsPadding())
             }
-            AnimatedVisibility(
-                showPlayer && ui.hasMedia,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) { NowPlaying(vm, ui) { showPlayer = false } }
         }
+        AnimatedVisibility(
+            showPlayer && ui.hasMedia,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut()
+        ) { NowPlaying(vm, ui) { showPlayer = false } }
     }
 }
 
@@ -521,13 +520,32 @@ fun TrackRow(t: Track, ui: PlayerUi, onClick: () -> Unit) {
 
 // ------------------------------------------------------------------ mini player
 @Composable
-fun MiniPlayer(vm: MainViewModel, ui: PlayerUi, open: () -> Unit) {
+fun MiniPlayer(vm: MainViewModel, ui: PlayerUi, compact: Boolean = false, open: () -> Unit) {
     val progress = if (ui.durationMs > 0) (ui.positionMs.toFloat() / ui.durationMs).coerceIn(0f, 1f) else 0f
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
             .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Violet, spotColor = Pink)
             .clip(RoundedCornerShape(24.dp)).background(Surface2).clickable(onClick = open)
     ) {
+        if (compact) {
+            Column(Modifier.padding(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cover(ui.art(), 52.dp, 12.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(ui.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(ui.artist.ifBlank { ui.album }, color = TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            BigIcon(Icons.Rounded.SkipPrevious, "Precedente", 52.dp, 32.dp) { vm.prev() }
+            Box(Modifier.size(56.dp).clip(CircleShape).background(AccentBrush).clickable { vm.toggle() }, contentAlignment = Alignment.Center) {
+                Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size(36.dp))
+            }
+            BigIcon(Icons.Rounded.SkipNext, "Successivo", 52.dp, 32.dp) { vm.next() }
+                }
+            }
+        } else
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(ui.art(), 52.dp, 12.dp)
             Spacer(Modifier.width(12.dp))
