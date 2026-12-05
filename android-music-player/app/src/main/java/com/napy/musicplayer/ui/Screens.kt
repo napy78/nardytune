@@ -89,25 +89,44 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
     LaunchedEffect(Unit) { vm.openPlayer.collect { showPlayer = true } }
     BackHandler(showPlayer) { showPlayer = false }
 
-    Box(Modifier.fillMaxSize().background(BgBrush)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Header(vm)
-            if (!granted || (libCount == 0 && !scanSt.running)) {
-                PermissionCard(granted, askPermission, openFiles) { vm.rescan() }
-            } else {
-                TabBar(tab) { tab = it }
-                Box(Modifier.weight(1f)) {
-                    if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
+    BoxWithConstraints(Modifier.fillMaxSize().background(BgBrush)) {
+        // Schermo largo (autoradio): navigazione cartelle a tutta altezza a sinistra, player e comandi a destra
+        val split = maxWidth >= 600.dp && maxWidth > maxHeight * 1.3f && granted && (libCount > 0 || scanSt.running)
+        if (split) {
+            Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Column(Modifier.weight(0.42f).fillMaxHeight()) {
+                    TabBar(tab) { tab = it }
+                    Box(Modifier.weight(1f)) {
+                        if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
+                    }
+                }
+                Column(Modifier.weight(0.58f).fillMaxHeight()) {
+                    Header(vm)
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
+                    }
                 }
             }
-            if (ui.hasMedia) MiniPlayer(vm, ui) { showPlayer = true }
-            Spacer(Modifier.navigationBarsPadding())
+        } else {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                Header(vm)
+                if (!granted || (libCount == 0 && !scanSt.running)) {
+                    PermissionCard(granted, askPermission, openFiles) { vm.rescan() }
+                } else {
+                    TabBar(tab) { tab = it }
+                    Box(Modifier.weight(1f)) {
+                        if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
+                    }
+                }
+                if (ui.hasMedia) MiniPlayer(vm, ui) { showPlayer = true }
+                Spacer(Modifier.navigationBarsPadding())
+            }
+            AnimatedVisibility(
+                showPlayer && ui.hasMedia,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) { NowPlaying(vm, ui) { showPlayer = false } }
         }
-        AnimatedVisibility(
-            showPlayer && ui.hasMedia,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut()
-        ) { NowPlaying(vm, ui) { showPlayer = false } }
     }
 }
 
@@ -541,12 +560,12 @@ private fun NavBtn(icon: ImageVector, desc: String, s: Float, onClick: () -> Uni
 }
 
 @Composable
-fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
+fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close: () -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val pos = drag ?: ui.positionMs.toFloat()
     val dur = ui.durationMs.coerceAtLeast(1).toFloat()
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(BgBrush).statusBarsPadding().navigationBarsPadding()) {
+    BoxWithConstraints(if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(BgBrush).statusBarsPadding().navigationBarsPadding()) {
         val land = maxWidth > maxHeight * 1.15f
         val s = ((if (land) maxHeight else maxWidth).value / 400f).coerceIn(0.55f, 1.25f)
         val pad = (16 * s).dp
@@ -554,7 +573,7 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, close: () -> Unit) {
         // ---- blocchi riutilizzabili
         val header: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                BigIcon(Icons.Rounded.KeyboardArrowDown, "Chiudi", (44 * s).dp, (32 * s).dp, onClick = close)
+                if (!embedded) BigIcon(Icons.Rounded.KeyboardArrowDown, "Chiudi", (44 * s).dp, (32 * s).dp, onClick = close)
                 Spacer(Modifier.weight(1f))
                 if (ui.format.isNotBlank()) {
                     Text(ui.format, Modifier.clip(CircleShape).background(Surface2).padding(horizontal = 12.dp, vertical = 4.dp), color = Cyan, fontWeight = FontWeight.Bold, fontSize = (12 * s).sp)
