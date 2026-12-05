@@ -96,12 +96,12 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
             Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Column(Modifier.weight(0.4f).fillMaxHeight()) {
                     Header(vm)
+                    TabBar(tab) { tab = it }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
                     }
                 }
                 Column(Modifier.weight(0.6f).fillMaxHeight()) {
-                    TabBar(tab) { tab = it }
                     Box(Modifier.weight(1f)) {
                         if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
                     }
