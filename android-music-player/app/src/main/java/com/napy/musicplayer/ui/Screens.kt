@@ -491,7 +491,7 @@ fun AllTracks(vm: MainViewModel, ui: PlayerUi) {
             Text("${list.size}", color = TextDim, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically))
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-            items(list, key = { it.id }) { t -> TrackRow(t, ui) { vm.play(list, list.indexOf(t)) } }
+            items(list, key = { it.id }) { t -> TrackRow(t, ui) { vm.playFromTree(t) } }
         }
     }
 }
