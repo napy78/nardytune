@@ -94,16 +94,16 @@ fun AppScreen(vm: MainViewModel, granted: Boolean, askPermission: () -> Unit, op
         val split = maxWidth >= 600.dp && maxWidth > maxHeight * 1.3f && granted && (libCount > 0 || scanSt.running)
         if (split) {
             Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Column(Modifier.weight(0.42f).fillMaxHeight()) {
-                    TabBar(tab) { tab = it }
-                    Box(Modifier.weight(1f)) {
-                        if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
-                    }
-                }
-                Column(Modifier.weight(0.58f).fillMaxHeight()) {
+                Column(Modifier.weight(0.4f).fillMaxHeight()) {
                     Header(vm)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         if (ui.hasMedia) NowPlaying(vm, ui, embedded = true) { }
+                    }
+                }
+                Column(Modifier.weight(0.6f).fillMaxHeight()) {
+                    TabBar(tab) { tab = it }
+                    Box(Modifier.weight(1f)) {
+                        if (tab == 0) TreeBrowser(vm, ui) else AllTracks(vm, ui)
                     }
                 }
             }
