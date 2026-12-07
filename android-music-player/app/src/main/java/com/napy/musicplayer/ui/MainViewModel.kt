@@ -246,7 +246,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val i = q.indexOfFirst { it.id == id }
             if (i < 0 || c.mediaItemCount > 0) return@launch
             c.shuffleModeEnabled = false
-            c.setMediaItems(q.map { it.toItem() }, i, pos)
+            loadQueue(c, q, i, pos)
             c.prepare()
         }
     }
@@ -333,11 +333,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .build()
         ).build()
 
+    private var fillJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Carica subito solo una finestra di brani attorno a quello scelto (la riproduzione parte subito),
+     * poi completa la coda in background a blocchi: con migliaia di brani evita di costruire e
+     * spedire al servizio tutta la coda prima di partire.
+     */
+    private fun loadQueue(c: MediaController, tracks: List<Track>, start: Int, pos: Long) {
+        fillJob?.cancel()
+        val lo = (start - 20).coerceAtLeast(0)
+        val hi = (start + 60).coerceAtMost(tracks.size)
+        c.setMediaItems(tracks.subList(lo, hi).map { it.toItem() }, start - lo, pos)
+        if (lo == 0 && hi == tracks.size) return
+        fillJob = viewModelScope.launch {
+            val chunk = 400
+            var i = hi
+            while (i < tracks.size) {
+                val e = minOf(i + chunk, tracks.size)
+                val items = kotlinx.coroutines.withContext(Dispatchers.Default) { tracks.subList(i, e).map { it.toItem() } }
+                c.addMediaItems(items)
+                i = e
+            }
+            var e = lo
+            while (e > 0) {
+                val s = maxOf(0, e - chunk)
+                val items = kotlinx.coroutines.withContext(Dispatchers.Default) { tracks.subList(s, e).map { it.toItem() } }
+                c.addMediaItems(0, items)
+                e = s
+            }
+        }
+    }
+
     fun play(tracks: List<Track>, index: Int, shuffle: Boolean = false) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
         c.shuffleModeEnabled = shuffle
-        c.setMediaItems(tracks.map { it.toItem() }, if (shuffle) (tracks.indices).random() else index, 0L)
+        loadQueue(c, tracks, if (shuffle) tracks.indices.random() else index, 0L)
         c.prepare()
         c.play()
         openPlayer.tryEmit(Unit)
@@ -352,7 +384,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // coda = tutta la libreria in ordine di cartella (cosi' i salti cartella funzionano sempre),
             // oppure l'artista / l'album da cui e' stato scelto il brano
             scope = group.ifEmpty { "lib" }
-            val queue = queueFor(dao.allTracksOrdered(), scope)
+            val sc = scope
+            val queue = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(dao.allTracksOrdered(), sc) }
             play(queue, queue.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
         }
     }
