@@ -215,6 +215,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val ui = _ui.asStateFlow()
 
     init {
+        // libreria in RAM: si aggiorna da sola a ogni modifica del database
+        viewModelScope.launch {
+            dao.allTracksFlow().debounce(400).map { all ->
+                val sorted = all.sortedWith(byFolderName)
+                sorted to all.map { it.artist.trim() }.filter { it.isNotEmpty() }.distinct()
+                    .sortedWith(compareBy<String> { it.lowercase() }.thenBy { it })
+            }.flowOn(Dispatchers.Default).collect { (l, a) -> lib = l; artists = a }
+        }
         connectPlayer()
         viewModelScope.launch {
             var tick = 0
@@ -242,11 +250,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (id == -1L || c.mediaItemCount > 0) return
         val pos = prefs.getLong("pos", 0L)
         viewModelScope.launch {
-            val q = queueFor(dao.allTracksOrdered(), scope)
+            val sc = scope
+            val q = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(library(), sc) }
             val i = q.indexOfFirst { it.id == id }
             if (i < 0 || c.mediaItemCount > 0) return@launch
             c.shuffleModeEnabled = false
-            loadQueue(c, q, i, pos)
+            startQueue(c, q, i, pos)
             c.prepare()
         }
     }
@@ -280,6 +289,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             restoreLast(c)
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refresh()
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = extendWindow()
             })
             refresh()
         }, ContextCompat.getMainExecutor(app))
@@ -333,60 +343,103 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .build()
         ).build()
 
+    // ---------- coda: la libreria sta in RAM, il player riceve solo una finestra di cartelle ----------
+    /** Tutta la libreria in RAM, ordinata per cartella e nome file. */
+    @Volatile private var lib: List<Track> = emptyList()
+    /** Artisti in ordine alfabetico (per i tasti artista avanti/indietro). */
+    @Volatile private var artists: List<String> = emptyList()
+    /** Coda logica corrente (intera libreria, un artista o un album). */
+    private var order: List<Track> = emptyList()
+    /** Il player contiene order[wLo, wHi): cartella precedente + corrente + successiva. */
+    private var wLo = 0
+    private var wHi = 0
     private var fillJob: kotlinx.coroutines.Job? = null
 
-    /**
-     * Carica subito solo una finestra di brani attorno a quello scelto (la riproduzione parte subito),
-     * poi completa la coda in background a blocchi: con migliaia di brani evita di costruire e
-     * spedire al servizio tutta la coda prima di partire.
-     */
-    private fun loadQueue(c: MediaController, tracks: List<Track>, start: Int, pos: Long) {
+    private suspend fun library(): List<Track> {
+        if (lib.isEmpty()) {
+            val l = dao.allTracksOrdered()
+            artists = l.map { it.artist.trim() }.filter { it.isNotEmpty() }.distinct()
+                .sortedWith(compareBy<String> { it.lowercase() }.thenBy { it })
+            lib = l
+        }
+        return lib
+    }
+
+    private fun runStart(i: Int): Int { var k = i; while (k > 0 && order[k - 1].folder == order[i].folder) k--; return k }
+    private fun runEnd(i: Int): Int { var k = i + 1; while (k < order.size && order[k].folder == order[i].folder) k++; return k }
+
+    /** Mette nel player solo la cartella del brano `start`, la precedente e la successiva. */
+    private fun setWindow(c: MediaController, start: Int, pos: Long) {
         fillJob?.cancel()
-        val lo = (start - 20).coerceAtLeast(0)
-        val hi = (start + 60).coerceAtMost(tracks.size)
-        c.setMediaItems(tracks.subList(lo, hi).map { it.toItem() }, start - lo, pos)
-        if (lo == 0 && hi == tracks.size) return
+        val cs = runStart(start)
+        wLo = if (cs > 0) runStart(cs - 1) else 0
+        val ce = runEnd(start)
+        wHi = if (ce < order.size) runEnd(ce) else ce
+        c.setMediaItems(order.subList(wLo, wHi).map { it.toItem() }, start - wLo, pos)
+    }
+
+    /** Aggiunge in background tutto il resto della coda (serve per shuffle e per cartelle enormi). */
+    private fun completeWindow(c: MediaController) {
+        if (wLo == 0 && wHi == order.size) return
+        fillJob?.cancel()
+        val o = order
         fillJob = viewModelScope.launch {
             val chunk = 400
-            var i = hi
-            while (i < tracks.size) {
-                val e = minOf(i + chunk, tracks.size)
-                val items = kotlinx.coroutines.withContext(Dispatchers.Default) { tracks.subList(i, e).map { it.toItem() } }
-                c.addMediaItems(items)
-                i = e
+            while (wHi < o.size) {
+                val e = minOf(wHi + chunk, o.size)
+                val items = kotlinx.coroutines.withContext(Dispatchers.Default) { o.subList(wHi, e).map { it.toItem() } }
+                c.addMediaItems(items); wHi = e
             }
-            var e = lo
-            while (e > 0) {
-                val s = maxOf(0, e - chunk)
-                val items = kotlinx.coroutines.withContext(Dispatchers.Default) { tracks.subList(s, e).map { it.toItem() } }
-                c.addMediaItems(0, items)
-                e = s
+            while (wLo > 0) {
+                val st = maxOf(0, wLo - chunk)
+                val items = kotlinx.coroutines.withContext(Dispatchers.Default) { o.subList(st, wLo).map { it.toItem() } }
+                c.addMediaItems(0, items); wLo = st
             }
         }
+    }
+
+    /** Quando si entra nella cartella successiva (o precedente) della finestra, carica quella oltre. */
+    private fun extendWindow() {
+        val c = controller ?: return
+        if (fillJob?.isActive == true || order.isEmpty() || wHi - wLo != c.mediaItemCount) return
+        val i = wLo + c.currentMediaItemIndex
+        if (i !in order.indices) return
+        if (runEnd(i) >= wHi && wHi < order.size) {
+            val e = runEnd(wHi)
+            c.addMediaItems(order.subList(wHi, e).map { it.toItem() }); wHi = e
+        }
+        if (runStart(i) <= wLo && wLo > 0) {
+            val st = runStart(wLo - 1)
+            c.addMediaItems(0, order.subList(st, wLo).map { it.toItem() }); wLo = st
+        }
+    }
+
+    private fun startQueue(c: MediaController, q: List<Track>, start: Int, pos: Long = 0L, full: Boolean = false) {
+        order = q
+        setWindow(c, start.coerceIn(0, q.size - 1), pos)
+        if (full) completeWindow(c)
     }
 
     fun play(tracks: List<Track>, index: Int, shuffle: Boolean = false) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
         c.shuffleModeEnabled = shuffle
-        loadQueue(c, tracks, if (shuffle) tracks.indices.random() else index, 0L)
+        startQueue(c, tracks, if (shuffle) tracks.indices.random() else index, full = shuffle)
         c.prepare()
         c.play()
         openPlayer.tryEmit(Unit)
     }
 
     /**
-     * Tocco su un brano nell'albero: la coda contiene tutta la cartella "genitore" (se esiste nell'albero),
-     * cosi' i pulsanti cartella successiva/precedente passano alle cartelle sorelle.
+     * Tocco su un brano: la coda logica e' l'intera libreria (o l'artista/album di origine), in RAM;
+     * al player va solo la cartella del brano con le due vicine, quindi si parte subito.
      */
     fun playFromTree(t: Track, group: String = "") {
         viewModelScope.launch {
-            // coda = tutta la libreria in ordine di cartella (cosi' i salti cartella funzionano sempre),
-            // oppure l'artista / l'album da cui e' stato scelto il brano
             scope = group.ifEmpty { "lib" }
             val sc = scope
-            val queue = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(dao.allTracksOrdered(), sc) }
-            play(queue, queue.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
+            val q = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(library(), sc) }
+            play(q, q.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
         }
     }
 
@@ -394,7 +447,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playScope(group: String) {
         viewModelScope.launch {
             scope = group
-            play(queueFor(dao.allTracksOrdered(), group), 0)
+            val q = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(library(), group) }
+            play(q, 0)
         }
     }
 
@@ -402,11 +456,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             scope = "lib"
             if (shuffle) { play(dao.tracksRecursive(path), 0, true); return@launch }
-            val all = dao.allTracksOrdered()
+            val all = library()
             val first = all.indexOfFirst { it.folder == path || it.folder.startsWith("$path/") }
             if (first >= 0) play(all, first) else play(dao.tracksRecursive(path), 0)
         }
     }
+
+    /** Verifica che la coda logica corrisponda al player; se l'app e' stata riaperta la ricostruisce. */
+    private suspend fun syncOrder(c: MediaController): Boolean {
+        val id = c.currentMediaItem?.mediaId?.toLongOrNull() ?: return false
+        val wi = wLo + c.currentMediaItemIndex
+        if (wi in order.indices && order[wi].id == id && wHi - wLo == c.mediaItemCount) return true
+        val sc = scope
+        val q = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(library(), sc) }
+        val i = q.indexOfFirst { it.id == id }
+        if (i < 0) return false
+        startQueue(c, q, i, c.currentPosition)
+        return true
+    }
+
+    /** Porta il player al brano `t` della coda logica (se e' fuori finestra la ricarica attorno a lui). */
+    private fun goTo(c: MediaController, t: Int) {
+        if (t in wLo until wHi) c.seekTo(t - wLo, 0)
+        else { startQueue(c, order, t); c.prepare() }
+    }
+
+    private fun jump(target: (Int) -> Int?) {
+        viewModelScope.launch {
+            val c = controller ?: return@launch
+            if (!syncOrder(c)) return@launch
+            val t = target(wLo + c.currentMediaItemIndex) ?: return@launch
+            goTo(c, t)
+        }
+    }
+
+    /** Primo brano della cartella successiva. */
+    fun nextFolder() = jump { i -> runEnd(i).takeIf { it < order.size } }
+
+    /** Primo brano della cartella precedente (o inizio della coda). */
+    fun prevFolder() = jump { i -> val st = runStart(i); if (st == 0) 0 else runStart(st - 1) }
+
+    /** Primo brano dell'artista successivo/precedente in ordine alfabetico. */
+    private fun jumpArtist(dir: Int) {
+        viewModelScope.launch {
+            val c = controller ?: return@launch
+            val cur = c.currentMediaItem?.mediaMetadata?.artist?.toString()?.trim()?.lowercase().orEmpty()
+            if (artists.isEmpty()) library()
+            val target = (if (dir > 0) artists.firstOrNull { it.lowercase() > cur } else artists.lastOrNull { it.lowercase() < cur })
+                ?: return@launch
+            playScope("ar:$target")
+        }
+    }
+    fun nextArtist() = jumpArtist(1)
+    fun prevArtist() = jumpArtist(-1)
 
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
@@ -418,27 +520,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun folderOf(c: MediaController, i: Int) =
         c.getMediaItemAt(i).mediaMetadata.extras?.getString("folder") ?: ""
 
-    /** Salta al primo brano della cartella successiva nella coda. */
-    fun nextFolder() {
-        val c = controller ?: return
-        val cur = c.currentMediaItemIndex
-        val f = folderOf(c, cur)
-        for (i in cur + 1 until c.mediaItemCount) if (folderOf(c, i) != f) { c.seekTo(i, 0); return }
+    fun toggleShuffle() {
+        controller?.let {
+            it.shuffleModeEnabled = !it.shuffleModeEnabled
+            if (it.shuffleModeEnabled) completeWindow(it)   // con shuffle serve tutta la coda
+        }
     }
-
-    /** Salta al primo brano della cartella precedente nella coda. */
-    fun prevFolder() {
-        val c = controller ?: return
-        var start = c.currentMediaItemIndex
-        val f = folderOf(c, start)
-        while (start > 0 && folderOf(c, start - 1) == f) start--
-        if (start == 0) { c.seekTo(0, 0); return }
-        val pf = folderOf(c, start - 1)
-        var ps = start - 1
-        while (ps > 0 && folderOf(c, ps - 1) == pf) ps--
-        c.seekTo(ps, 0)
-    }
-    fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
     fun cycleRepeat() {
         controller?.let {
             it.repeatMode = when (it.repeatMode) {

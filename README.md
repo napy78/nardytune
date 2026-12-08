@@ -11,8 +11,8 @@ Interfaccia in italiano, tema scuro.
 - **Navigazione**: Cartelle (albero con copertine), Artisti, Album, e ricerca con scelta dell'ambito.
 - **Copertine**: immagine incorporata nel tag, altrimenti immagine nella cartella (`cover`, `folder`, `front`...), per gli artisti la prima copertina d'album; in ultimo ricerca online.
 - **Player a schermo intero**: copertina, titolo/artista/album, seek, **analizzatore di spettro a 20 bande** sincronizzato con l'audio (ritardo regolabile),
-  e 4 tasti di salto: ⏮ cartella precedente, ⏪ brano precedente, ⏩ brano successivo, ⏭ cartella successiva.
-  I salti cartella funzionano sempre, anche per un brano scelto dalla ricerca: la coda e' l'intera libreria in ordine di cartella.
+  e 6 tasti di salto: artista, cartella e brano, avanti e indietro (dall'esterno verso il centro: ⏮ artista, ⏮ cartella, ⏪ brano, ⏩ brano, ⏭ cartella, ⏭ artista).
+  La libreria sta in RAM e al player va solo la cartella corrente con le due vicine (avvio immediato anche con migliaia di brani); i salti cartella/artista funzionano sempre, anche per un brano scelto dalla ricerca.
 - **Schermo largo (autoradio, orizzontale)**: a sinistra testata, schede Cartelle/Cerca, Cartelle/Artisti/Album e mini-player; a destra l'elenco a tutta altezza.
   Il player a schermo pieno si apre toccando il mini-player e si chiude con la freccia in alto (o indietro), come in verticale.
 - Riprende dall'ultimo brano e dall'ultima posizione. Riproduzione in background con notifica, lockscreen e cuffie.

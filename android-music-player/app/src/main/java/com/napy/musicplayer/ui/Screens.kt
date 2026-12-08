@@ -587,9 +587,9 @@ fun BigIcon(icon: ImageVector, desc: String, box: androidx.compose.ui.unit.Dp, i
 @Composable
 private fun NavBtn(icon: ImageVector, desc: String, s: Float, onClick: () -> Unit) {
     Box(
-        Modifier.size((68 * s).dp).clip(CircleShape).background(Surface2).border(1.dp, Border, CircleShape).clickable(onClick = onClick),
+        Modifier.size((50 * s).dp).clip(CircleShape).background(Surface2).border(1.dp, Border, CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Icon(icon, desc, tint = Color.White, modifier = Modifier.size((44 * s).dp)) }
+    ) { Icon(icon, desc, tint = Color.White, modifier = Modifier.size((32 * s).dp)) }
 }
 
 @Composable
@@ -637,17 +637,19 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close
         }
         val playBtn: @Composable () -> Unit = {
             Box(
-                Modifier.size((84 * s).dp).shadow(16.dp, CircleShape, ambientColor = Pink, spotColor = Violet)
+                Modifier.size((72 * s).dp).shadow(16.dp, CircleShape, ambientColor = Pink, spotColor = Violet)
                     .clip(CircleShape).background(AccentBrush).clickable { vm.toggle() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size((56 * s).dp))
+                Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size((48 * s).dp))
             }
         }
         val prevBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastRewind, "Brano precedente", s) { vm.prev() } }
         val nextBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FastForward, "Brano successivo", s) { vm.next() } }
         val prevFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipPrevious, "Cartella precedente", s) { vm.prevFolder() } }
         val nextFolderBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.SkipNext, "Cartella successiva", s) { vm.nextFolder() } }
+        val prevArtistBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.FirstPage, "Artista precedente", s) { vm.prevArtist() } }
+        val nextArtistBtn: @Composable () -> Unit = { NavBtn(Icons.Rounded.LastPage, "Artista successivo", s) { vm.nextArtist() } }
 
         if (embedded) {
             // COLONNA STRETTA (schermo diviso): miniatura + titoli, spettro, barra, tasti
@@ -660,7 +662,7 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close
                 SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().heightIn(min = 20.dp).padding(vertical = (4 * s).dp))
                 seek()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn()
+                    prevArtistBtn(); prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn(); nextArtistBtn()
                 }
             }
         } else if (land) {
@@ -676,7 +678,7 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close
                     SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = (6 * s).dp))
                     seek()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn()
+                        prevArtistBtn(); prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn(); nextArtistBtn()
                     }
                 }
             }
@@ -692,7 +694,7 @@ fun NowPlaying(vm: MainViewModel, ui: PlayerUi, embedded: Boolean = false, close
                 SpectrumView(ui.playing, Modifier.weight(1f).fillMaxWidth().padding(vertical = (6 * s).dp))
                 seek()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn()
+                    prevArtistBtn(); prevFolderBtn(); prevBtn(); playBtn(); nextBtn(); nextFolderBtn(); nextArtistBtn()
                 }
                 Spacer(Modifier.height((8 * s).dp))
             }
