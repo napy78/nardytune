@@ -464,29 +464,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else { startQueue(c, order, t); c.prepare() }
     }
 
-    private fun jump(target: (Int) -> Int?) {
+    /** Primo brano della cartella successiva/precedente; a fine coda riparte dal giro opposto (loop). */
+    private fun folderTarget(i: Int, forward: Boolean): Int =
+        if (forward) runEnd(i).let { if (it < order.size) it else 0 }
+        else runStart(i).let { if (it > 0) runStart(it - 1) else runStart(order.size - 1) }
+
+    private fun jumpFolder(forward: Boolean) {
         viewModelScope.launch {
             val c = controller ?: return@launch
             if (!syncOrder(c)) return@launch
-            val t = target(wLo + c.currentMediaItemIndex) ?: return@launch
-            goTo(c, t)
+            val i = wLo + c.currentMediaItemIndex
+            val atEnd = if (forward) runEnd(i) >= order.size else runStart(i) == 0
+            if (atEnd && scope != "lib") {
+                // finita la cartella dell'artista/album: si continua nella libreria intera, anche con un altro artista
+                val id = order[i].id
+                val l = library()
+                val li = l.indexOfFirst { it.id == id }
+                if (li >= 0) {
+                    scope = "lib"
+                    order = l
+                    startQueue(c, l, folderTarget(li, forward))
+                    c.prepare()
+                    return@launch
+                }
+            }
+            goTo(c, folderTarget(i, forward))
         }
     }
 
-    /** Primo brano della cartella successiva. */
-    fun nextFolder() = jump { i -> runEnd(i).takeIf { it < order.size } }
+    /** Primo brano della cartella successiva (anche di un altro artista). */
+    fun nextFolder() = jumpFolder(true)
 
-    /** Primo brano della cartella precedente (o inizio della coda). */
-    fun prevFolder() = jump { i -> val st = runStart(i); if (st == 0) 0 else runStart(st - 1) }
+    /** Primo brano della cartella precedente. */
+    fun prevFolder() = jumpFolder(false)
 
-    /** Primo brano dell'artista successivo/precedente in ordine alfabetico. */
+    /** Primo brano dell'artista successivo/precedente in ordine alfabetico; a fine elenco riparte dal giro opposto. */
     private fun jumpArtist(dir: Int) {
         viewModelScope.launch {
             val c = controller ?: return@launch
             val cur = c.currentMediaItem?.mediaMetadata?.artist?.toString()?.trim()?.lowercase().orEmpty()
             if (artists.isEmpty()) library()
-            val target = (if (dir > 0) artists.firstOrNull { it.lowercase() > cur } else artists.lastOrNull { it.lowercase() < cur })
-                ?: return@launch
+            if (artists.isEmpty()) return@launch
+            val target = (if (dir > 0) artists.firstOrNull { it.lowercase() > cur } ?: artists.first()
+                else artists.lastOrNull { it.lowercase() < cur } ?: artists.last())
             playScope("ar:$target")
         }
     }
@@ -494,9 +514,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun prevArtist() = jumpArtist(-1)
 
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
-    fun next() { controller?.seekToNextMediaItem() }
+    /** Brano successivo; dall'ultimo si riparte dal primo. */
+    fun next() {
+        val c = controller ?: return
+        if (c.hasNextMediaItem()) { c.seekToNextMediaItem(); return }
+        viewModelScope.launch {
+            if (!syncOrder(c)) { c.seekTo(0, 0); return@launch }
+            val i = wLo + c.currentMediaItemIndex
+            goTo(c, if (i + 1 < order.size) i + 1 else 0)
+        }
+    }
+
+    /** Brano precedente (o inizio del brano); dal primo si va all'ultimo. */
     fun prev() {
-        controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() }
+        val c = controller ?: return
+        if (c.currentPosition > 3000) { c.seekTo(0); return }
+        if (c.hasPreviousMediaItem()) { c.seekToPreviousMediaItem(); return }
+        viewModelScope.launch {
+            if (!syncOrder(c)) { c.seekTo(0); return@launch }
+            val i = wLo + c.currentMediaItemIndex
+            goTo(c, if (i > 0) i - 1 else order.size - 1)
+        }
     }
     fun seekTo(ms: Long) { controller?.seekTo(ms); _ui.update { it.copy(positionMs = ms) } }
 
