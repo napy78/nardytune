@@ -289,7 +289,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             restoreLast(c)
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refresh()
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = extendWindow()
             })
             refresh()
         }, ContextCompat.getMainExecutor(app))
@@ -368,7 +367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun runStart(i: Int): Int { var k = i; while (k > 0 && order[k - 1].folder == order[i].folder) k--; return k }
     private fun runEnd(i: Int): Int { var k = i + 1; while (k < order.size && order[k].folder == order[i].folder) k++; return k }
 
-    /** Mette nel player solo la cartella del brano `start`, la precedente e la successiva. */
+    /** Mette subito nel player la cartella del brano `start` con la precedente e la successiva (poi il resto arriva in background). */
     private fun setWindow(c: MediaController, start: Int, pos: Long) {
         fillJob?.cancel()
         val cs = runStart(start)
@@ -398,33 +397,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Quando si entra nella cartella successiva (o precedente) della finestra, carica quella oltre. */
-    private fun extendWindow() {
-        val c = controller ?: return
-        if (fillJob?.isActive == true || order.isEmpty() || wHi - wLo != c.mediaItemCount) return
-        val i = wLo + c.currentMediaItemIndex
-        if (i !in order.indices) return
-        if (runEnd(i) >= wHi && wHi < order.size) {
-            val e = runEnd(wHi)
-            c.addMediaItems(order.subList(wHi, e).map { it.toItem() }); wHi = e
-        }
-        if (runStart(i) <= wLo && wLo > 0) {
-            val st = runStart(wLo - 1)
-            c.addMediaItems(0, order.subList(st, wLo).map { it.toItem() }); wLo = st
-        }
-    }
-
-    private fun startQueue(c: MediaController, q: List<Track>, start: Int, pos: Long = 0L, full: Boolean = false) {
+    private fun startQueue(c: MediaController, q: List<Track>, start: Int, pos: Long = 0L) {
         order = q
         setWindow(c, start.coerceIn(0, q.size - 1), pos)
-        if (full) completeWindow(c)
+        completeWindow(c)
     }
 
     fun play(tracks: List<Track>, index: Int, shuffle: Boolean = false) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
         c.shuffleModeEnabled = shuffle
-        startQueue(c, tracks, if (shuffle) tracks.indices.random() else index, full = shuffle)
+        startQueue(c, tracks, if (shuffle) tracks.indices.random() else index)
         c.prepare()
         c.play()
         openPlayer.tryEmit(Unit)
@@ -466,7 +449,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun syncOrder(c: MediaController): Boolean {
         val id = c.currentMediaItem?.mediaId?.toLongOrNull() ?: return false
         val wi = wLo + c.currentMediaItemIndex
-        if (wi in order.indices && order[wi].id == id && wHi - wLo == c.mediaItemCount) return true
+        if (wi in order.indices && order[wi].id == id) return true
         val sc = scope
         val q = kotlinx.coroutines.withContext(Dispatchers.Default) { queueFor(library(), sc) }
         val i = q.indexOfFirst { it.id == id }
